@@ -251,7 +251,7 @@ pnpm test
 
 ## 🧪 Development & Validation
 
-This repository pins **MoonBit `0.10.22+124d61d05`**, **CMake `4.4.4`**, and **`moonbitlang/async@0.22.10`** (for the embedded addon async host; the CLI and repository scripts use `moonbitlang/core/async`). Common repository validation commands:
+This repository pins **MoonBit `1.0.0-rc1+3c0520448`**, **CMake `4.4.4`**, and **`moonbitlang/async@0.22.10`** (for the embedded addon async host; the CLI and repository scripts use `moonbitlang/core/async`). Common repository validation commands:
 
 ```bash
 moon run scripts/toolchain-check.mbtx   # Verify pinned MoonBit, CMake, and host toolchain

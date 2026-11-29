@@ -38,12 +38,12 @@ N-API 原始 Promise API 属于 v1；内嵌 async 宿主明确需要 N-API 8 cle
 `napi4` 和 `dyn-symbols`，并非所有 addon 都要求 Node 22。
 napi-mbt 对齐默认 N-API，并区分 CLI 与运行时要求。
 
-CI 固定 Moon/core `0.10.22+124d61d05`、CMake 4.4.4、构建 Node 26.4.0。
+CI 固定 Moon/core `1.0.0-rc1+3c0520448`、CMake 4.4.4、构建 Node 26.4.0。
 CMake 包含当前 Windows runner 使用的 Visual Studio 18 2026 生成器。
 项目检查先于模板校验执行，以下载依赖；`moon update` 只刷新注册表索引。
 `moon run scripts/ci-bootstrap-test.mbtx` 在 Git 源码的无项目缓存临时副本中
 重跑依赖和模板校验。
-对应 moon/moonrun 为 `0.1.20261119 (738607b)`。
+对应 moon/moonrun 为 `0.1.20261126 (ccd306a)`。
 固定版本 CI 和 WSL 使用 `moon run scripts/toolchain-check.mbtx` 核验编译器、
 构建器与 runner，与当前 Windows 工具链一致。
 本机 Windows 使用 MSVC 19.44.35211、MSBuild 17.14.14、SDK 10.0.26100.0。

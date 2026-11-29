@@ -87,7 +87,6 @@ async fn initialize(
       #|      "cc-flags": "",
       #|      "stub-cc-flags": "",
       #|      "cc-link-flags": "",
-      #|      "exports": [ ],
       #|    },
       #|  },
       #|)
@@ -108,7 +107,6 @@ async fn initialize(
       #|      "cc-flags": "",
       #|      "stub-cc-flags": "",
       #|      "cc-link-flags": "",
-      #|      "exports": [ ],
       #|    },
       #|  },
       #|)
@@ -141,8 +139,8 @@ async fn initialize(
     #|      - uses: actions/checkout@v4
     #|      - uses: hustcer/setup-moonbit@v1
     #|        with:
-    #|          version: '0.10.22+124d61d05'
-    #|          core-version: '0.10.22+124d61d05'
+    #|          version: '1.0.0-rc1+3c0520448'
+    #|          core-version: '1.0.0-rc1+3c0520448'
     #|      - run: moon install unmbt/napi-mbt/cmd/napi-mbt-cli
     #|      - name: Add Moon binaries to PATH (Unix)
     #|        if: runner.os != 'Windows'

@@ -251,7 +251,7 @@ pnpm test
 
 ## 🧪 本地开发与验证门禁
 
-本仓库固定使用 **MoonBit `0.10.22+124d61d05`**、**CMake `4.4.4`** 与 **`moonbitlang/async@0.22.10`**（用于内嵌扩展异步宿主；CLI 与仓库脚本使用 `moonbitlang/core/async`）。常用本地验证命令如下：
+本仓库固定使用 **MoonBit `1.0.0-rc1+3c0520448`**、**CMake `4.4.4`** 与 **`moonbitlang/async@0.22.10`**（用于内嵌扩展异步宿主；CLI 与仓库脚本使用 `moonbitlang/core/async`）。常用本地验证命令如下：
 
 ```bash
 moon run scripts/toolchain-check.mbtx   # 校验固定的 MoonBit、CMake 与宿主编译器版本

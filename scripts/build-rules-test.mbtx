@@ -29,8 +29,12 @@ async fn main {
     #|dev_build(rule: "assets", input: "resources.json", output: "resources.mbt")
   @fs.write_text(temp + "/cmd/moon.pkg", package_text)
   @fs.write_text(temp + "/cmd/main.mbt", "fn main { println(VERSION); println(bundled) }\n")
-  for version in ["1.2.3", "2.0.0-rc.1+test"] {
-    @fs.write_text(temp + "/moon.mod", "name = \"test/build-rules\"\nversion = \"\{version}\"\npreferred_target = \"native\"\n")
+  for pair in [
+    ("test/build-rules", "1.2.3"),
+    ("test/build-rules/v2", "2.0.0-rc.1+test"),
+  ] {
+    let (name, version) = pair
+    @fs.write_text(temp + "/moon.mod", "name = \"\{name}\"\nversion = \"\{version}\"\npreferred_target = \"native\"\n")
     let padding = Array::make(1988, "a").join("")
     let resource = "{\"value\":\"" + padding + "🌙\{version}\"}"
     @fs.write_text(temp + "/cmd/resources.json", resource)

@@ -8,9 +8,9 @@ async fn main {
   if res.exit_code != 0 { fail(res.stderr_text()) }
   let report = res.stdout_text()
   for expected in [
-    "moon 0.1.20261119 (738607b 2026-11-19)",
-    "moonc v0.10.22+124d61d05 (2026-11-19)",
-    "moonrun 0.1.20261119 (738607b 2026-11-19)",
+    "moon 0.1.20261126 (ccd306a 2026-11-26)",
+    "moonc v1.0.0-rc1+3c0520448 (2026-11-26)",
+    "moonrun 0.1.20261126 (ccd306a 2026-11-26)",
   ] {
     if !report.contains(expected) { fail("Pinned toolchain mismatch; expected " + expected + "\n" + report) }
   }

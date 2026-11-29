@@ -30,7 +30,3 @@ preferred_target = "native"
 import {
   "unmbt/native-toolchain@0.2.0",
 }
-
-options(
-  "--moonbit-unstable-prebuild": "build.mbtx",
-)

@@ -24,12 +24,14 @@ async fn main {
   if res.exit_code != 0 { fail(res.stderr_text()) }
   for name in res.stdout_text().split("\u0000") {
     if name.is_empty() { continue }
+    let source = root + "/" + name.to_owned()
+    if !@fs.exists(source) { continue }
     let destination = temp + "/" + name.to_owned()
     let parts = name.split("/").to_array()
     if parts.length() > 1 {
       @fs.mkdir(temp + "/" + parts[:parts.length() - 1].join("/"), recursive=true, allow_existing=true)
     }
-    @fs.write_binary(destination, @fs.read_binary(root + "/" + name.to_owned()))
+    @fs.write_binary(destination, @fs.read_binary(source))
   }
   assert_true(!@fs.exists(temp + "/.mooncakes"))
   assert_true(!@fs.exists(temp + "/_build"))
