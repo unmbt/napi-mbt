@@ -29,4 +29,14 @@ test "watch excludes generated outputs and includes native inputs" {
   }
   assert_eq(output_path("project", Some("custom")), "project/custom")
   assert_eq(output_path("project", Some("D:/custom")), "D:/custom")
+  assert_true(
+    watch_ignored("generated/index.cjs", "artifacts", out_dir="generated"),
+  )
+  assert_true(
+    watch_ignored("generated\\index.d.ts", "artifacts", out_dir="generated"),
+  )
+  assert_true(
+    !watch_ignored("generated/user.mbt", "artifacts", out_dir="generated"),
+  )
+  assert_true(!watch_ignored("index.cjs", "artifacts", out_dir="generated"))
 }

@@ -5,9 +5,19 @@ fn loaders(
   package_version : String,
   version : Int32,
   workers~ : Bool = false,
+  out_dir_depth~ : Int32 = 0,
 ) -> (String, String) {
   let name = Json(package_name + "-").stringify()
   let expected = Json(package_version).stringify()
+  let parent_prefix = if out_dir_depth > 0 {
+    let hops = []
+    for _ in 0..<out_dir_depth {
+      hops.push("'..'")
+    }
+    hops.join(", ") + ", "
+  } else {
+    ""
+  }
   let body =
     $|const path = require('path');
     $|const fs = require('fs');
@@ -55,8 +65,8 @@ fn loaders(
     $|  throw failure('ERR_NAPI_PLATFORM', 'Unsupported OS or CPU');
     $|}
     $|if (actualNapi < requiredNapi) throw failure('ERR_NAPI_VERSION', 'Unsupported Node-API version');
-    $|let outputDirectory = path.join(__dirname, 'artifacts');
-    $|const buildLocation = path.join(__dirname, '.napi-mbt', 'build-output.json');
+    $|let outputDirectory = path.join(__dirname, \{parent_prefix}'artifacts');
+    $|const buildLocation = path.join(__dirname, \{parent_prefix}'.napi-mbt', 'build-output.json');
     $|if (fs.existsSync(buildLocation)) {
     $|  attemptedPaths.push(buildLocation);
     $|  try {

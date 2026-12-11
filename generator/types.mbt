@@ -100,9 +100,9 @@ fn ValueType::moonbit_with(self : ValueType, rt : String) -> String {
     IteratorType(inner) => rt + "NapiIterator[" + inner.moonbit_with(rt) + "]"
     EitherType(a, b) =>
       rt + "NapiEither[" + a.moonbit_with(rt) + ", " + b.moonbit_with(rt) + "]"
-    JsPromiseType(inner) => rt + "NapiJsPromise[" + inner.moonbit_with(rt) + "]"
+    JsPromiseType(inner) => "NapiJsPromise[" + inner.moonbit_with(rt) + "]"
     AsyncIteratorType(inner) =>
-      rt + "NapiAsyncIterator[" + inner.moonbit_with(rt) + "]"
+      "NapiAsyncIterator[" + inner.moonbit_with(rt) + "]"
     OptionType(inner) => "Option[" + inner.moonbit_with(rt) + "]"
     ArrayType(inner) => "Array[" + inner.moonbit_with(rt) + "]"
     MapType(inner) => "Map[String, " + inner.moonbit_with(rt) + "]"
@@ -236,14 +236,23 @@ fn parse_value_type(
   text : String,
   location : String,
   parameter : Bool,
+  runtime_alias~ : String = "napi",
 ) -> ValueType raise {
   let mut text = text.replace_all(old=" ", new="")
   while text.has_prefix("(") && matching_paren(text) == text.length() - 1 {
     let items = split_type_arguments(text[1:text.length() - 1].to_owned())
     if items.length() > 1 {
-      return TupleType(items.map(t => parse_value_type(t, location, true)))
+      return TupleType(
+        items.map(t => parse_value_type(t, location, true, runtime_alias~)),
+      )
     }
     text = text[1:text.length() - 1].to_owned()
+  }
+  if !runtime_alias.is_empty() {
+    let prefix = "@" + runtime_alias + "."
+    if text.has_prefix(prefix) {
+      text = text[prefix.length():].to_owned()
+    }
   }
   if text.has_prefix("@napi.") {
     text = text[6:].to_owned()
@@ -258,11 +267,11 @@ fn parse_value_type(
         result = result[:result.length() - 5].to_owned()
       }
       let params = split_type_arguments(args).map(t => {
-        parse_value_type(t, location, true)
+        parse_value_type(t, location, true, runtime_alias~)
       })
       return CallbackType(
         params,
-        parse_value_type(result, location, false),
+        parse_value_type(result, location, false, runtime_alias~),
         throws,
       )
     }
@@ -272,6 +281,7 @@ fn parse_value_type(
       text[:text.length() - 1].to_owned(),
       location,
       true,
+      runtime_alias~,
     )
     if inner is BufferViewType {
       fail("\{location}: borrowed BufferView cannot be nested")
@@ -284,8 +294,8 @@ fn parse_value_type(
       fail("\{location}: NapiEither requires two type arguments")
     }
     return EitherType(
-      parse_value_type(left, location, true),
-      parse_value_type(right, location, true),
+      parse_value_type(left, location, true, runtime_alias~),
+      parse_value_type(right, location, true, runtime_alias~),
     )
   }
   if text.has_prefix("Map[") && text.has_suffix("]") {
@@ -293,7 +303,7 @@ fn parse_value_type(
     guard args is ["String", value] else {
       fail("\{location}: exported Map keys must be String")
     }
-    return MapType(parse_value_type(value, location, true))
+    return MapType(parse_value_type(value, location, true, runtime_alias~))
   }
   for
     prefix in [
@@ -304,6 +314,7 @@ fn parse_value_type(
         text[prefix.length():text.length() - 1].to_owned(),
         location,
         true,
+        runtime_alias~,
       )
       if inner is BufferViewType {
         fail("\{location}: borrowed BufferView cannot be nested")

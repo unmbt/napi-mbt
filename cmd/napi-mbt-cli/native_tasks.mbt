@@ -64,47 +64,27 @@ fn native_task_glue(tasks : Array[(String, String)]) -> String {
 }
 
 ///|
-async fn prepare_native_tasks(workspace : String) -> Unit {
-  let path = workspace + "/moon.pkg"
+async fn prepare_native_tasks(
+  workspace : String,
+  source_dir~ : String = ".",
+  is_package_runtime~ : Bool = false,
+  runtime_alias~ : String = "napi",
+) -> Unit {
+  let pkg_dir = source_path(workspace, source_dir)
+  let path = join_path(pkg_dir, "moon.pkg")
   let source = read_text(path)
-  let imports = package_tokens(source)
-  // Reuse an existing import alias, otherwise add an internal one.
-  let mut package_alias = "napi_mbt_tasks"
-  let mut found = false
-  for i, token in imports {
-    if token.value == "import" &&
-      imports.get(i + 1).map(t => t.value) == Some("{") {
-      let end = package_close(imports, i + 1)
-      if imports.get(end + 1).map(t => t.value) == Some("for") {
-        continue
-      }
-      for j in (i + 2)..<end {
-        if imports[j].quoted && imports[j].value == "moonbitlang/async" {
-          found = true
-          package_alias = if imports.get(j + 1).map(t => t.value) == Some("@") {
-            imports[j + 2].value
-          } else {
-            "async"
-          }
-          break
-        }
-      }
-      if found {
-        break
-      }
-    }
-  }
-  if !found {
-    write_text_file(
-      path,
-      append_package_import(source, "moonbitlang/async", package_alias),
-    )
-  }
-  write_text_file(
-    workspace + "/napi_native_tasks.mbt",
-    @assets.files()["async/native_tasks.mbt"].replace_all(
-      old="@napi_mbt_tasks",
-      new="@" + package_alias,
-    ),
+  let (source, package_alias) = ensure_package_import(
+    source, "moonbitlang/async", "napi_mbt_tasks",
   )
+  let (source, utf8_alias) = ensure_package_import(
+    source, "moonbitlang/core/encoding/utf8", "napi_mbt_utf8",
+  )
+  write_text_file(path, source)
+  let mut content = @assets.files()["async/native_tasks.mbt"]
+    .replace_all(old="@napi_mbt_tasks", new="@" + package_alias)
+    .replace_all(old="@utf8.", new="@" + utf8_alias + ".")
+  if is_package_runtime {
+    content = qualify_runtime_symbols(content, "@" + runtime_alias + ".")
+  }
+  write_text_file(join_path(pkg_dir, "napi_native_tasks.mbt"), content)
 }

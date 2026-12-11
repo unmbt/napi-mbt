@@ -1,16 +1,10 @@
 import {
   "moonbitlang/core/encoding/utf8",
+  "unmbt/napi-mbt/runtime" @napi,
 }
 
 pkgtype(kind: "foreign_library")
 
 options(
-  "native-stub": [ "stub.c", "napi_glue.c", "native.c" ],
-  link: {
-    "native": {
-      "cc-flags": "",
-      "stub-cc-flags": "",
-      "cc-link-flags": "",
-    },
-  },
+  "native-stub": [ "native.c" ],
 )

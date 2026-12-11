@@ -5,7 +5,8 @@ async fn main {
   let flags : Array[String] = []
   for i = 2; i < args.length(); {
     if [
-        "--name", "--target", "--output-dir", "--runtime", "--x64", "--arm64", "--output",
+        "--name", "--target", "--output-dir", "--runtime", "--out-dir", "--source-dir",
+        "--x64", "--arm64", "--output",
       ].contains(args[i]) {
       options[args[i]] = args[i + 1]
       continue i + 2
@@ -23,14 +24,30 @@ async fn main {
   let dir = args[1]
   match args[0] {
     "doctor" => doctor(dir, flags.contains("--json"))
-    "init" =>
+    "init" => {
+      let cjs_only = flags.contains("--cjs-only")
+      let esm_only = flags.contains("--esm-only")
       initialize(
         dir,
         options.get("--name"),
         flags.contains("--force"),
-        runtime=options.get("--runtime").unwrap_or("vendored"),
+        runtime=options.get("--runtime").unwrap_or("package"),
+        out_dir=options.get("--out-dir").unwrap_or("."),
+        source_dir=options.get("--source-dir").unwrap_or("."),
+        with_release=flags.contains("--with-release"),
+        no_ci=flags.contains("--no-ci"),
+        cjs=!esm_only,
+        esm=!cjs_only,
       )
-    "generate" => ignore(generate(dir, flags.contains("--check")))
+    }
+    "generate" =>
+      ignore(
+        generate(
+          dir,
+          flags.contains("--check"),
+          emit_glue=flags.contains("--emit-glue"),
+        ),
+      )
     "clean" => clean_cache(dir)
     "build" => {
       verbose_commands.val = flags.contains("--verbose")

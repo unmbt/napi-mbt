@@ -28,6 +28,7 @@ async test "output batch restores earlier files after a later rename fails" {
       [("one.txt", "changed"), ("missing/two.txt", "new")],
       false,
       removals=["disabled.txt"],
+      create_parents=false,
     )
   catch {
     _ => ()
@@ -37,7 +38,24 @@ async test "output batch restores earlier files after a later rename fails" {
   assert_eq(@fs.read_text(dir + "/one.txt"), "original")
   assert_eq(@fs.read_text(dir + "/disabled.txt"), "restore me")
   assert_true(!@fs.exists(dir + "/missing/two.txt"))
-  install_outputs(dir, [("one.txt", "changed"), ("two.txt", "new")], false)
+  install_outputs(
+    dir,
+    [
+      ("one.txt", "changed"),
+      ("two.txt", "new"),
+      ("dist/index.cjs", "module.exports = {};\n"),
+      (".napi-mbt/manifest.json", "{}\n"),
+    ],
+    false,
+  )
   assert_eq(@fs.read_text(dir + "/one.txt"), "changed")
   assert_eq(@fs.read_text(dir + "/two.txt"), "new")
+  assert_eq(@fs.read_text(dir + "/dist/index.cjs"), "module.exports = {};\n")
+  assert_eq(@fs.read_text(dir + "/.napi-mbt/manifest.json"), "{}\n")
+  write_text_file(dir + "/blocked", "not a dir")
+  try install_outputs(dir, [("blocked/file.txt", "nope")], false) catch {
+    _ => ()
+  } noraise {
+    _ => fail("Expected file-as-parent rejection")
+  }
 }

@@ -8,9 +8,9 @@ import {
 // Values
 pub fn parse_source(String, String) -> ParsedSource raise
 
-pub fn parse_sources(Array[(String, String)], classes? : Array[ClassConfig], module_exports? : String?) -> ParsedSource raise
+pub fn parse_sources(Array[(String, String)], classes? : Array[ClassConfig], module_exports? : String?, runtime_alias? : String) -> ParsedSource raise
 
-pub fn render(ParsedSource, String, Int32, package_version~ : String, cjs? : Bool, esm? : Bool, worker_tasks? : Array[String], runtime_prefix? : String) -> Array[(String, String)] raise
+pub fn render(ParsedSource, String, Int32, package_version~ : String, cjs? : Bool, esm? : Bool, worker_tasks? : Array[String], runtime_prefix? : String, out_dir_depth? : Int32) -> Array[(String, String)] raise
 
 // Errors
 

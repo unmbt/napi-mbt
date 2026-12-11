@@ -16,7 +16,6 @@
     "LICENSE",
     "licenses",
     "index.d.ts",
-    "napi_manifest.json",
     "index.cjs",
     "index.d.cts",
     "index.mjs",

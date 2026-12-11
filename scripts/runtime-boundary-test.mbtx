@@ -18,14 +18,11 @@ async fn main {
   let temp = @fs.tmpdir(prefix="napi-mbt-boundary-")
   defer @fs.remove(temp, recursive=true)
   let project = temp + "/fixture"
-  checked(binary, ["init", project, "--name", "boundary-fixture"], root)
+  checked(binary, ["init", project, "--name", "boundary-fixture", "--runtime", "vendored"], root)
   @fs.write_text(project + "/napi-mbt.json", "{\"napiVersion\":7}")
-  let mut pkg = @fs.read_text(project + "/moon.pkg").replace_all(old="\"stub.c\"", new="\"stub.c\", \"faults.c\"")
   let asan = @env.args().contains("--asan")
-  if asan {
-    let flags = if @env.get_env_var("OS") == Some("Windows_NT") { "/fsanitize=address /Z7" } else { "-fsanitize=address -fno-omit-frame-pointer -g" }
-    pkg = pkg.replace_all(old="\"cc-flags\": \"\"", new="\"cc-flags\": \"\{flags}\"").replace_all(old="\"stub-cc-flags\": \"\"", new="\"stub-cc-flags\": \"\{flags}\"")
-  }
+  let flags = if !asan { "" } else if @env.get_env_var("OS") == Some("Windows_NT") { "/fsanitize=address /Z7" } else { "-fsanitize=address -fno-omit-frame-pointer -g" }
+  let pkg = "import { \"moonbitlang/core/encoding/utf8\" }\npkgtype(kind: \"foreign_library\")\noptions(\"native-stub\": [\"stub.c\", \"faults.c\"], link: { \"native\": { \"cc-flags\": \"\{flags}\", \"stub-cc-flags\": \"\{flags}\", \"cc-link-flags\": \"\" } })\n"
   @fs.write_text(project + "/moon.pkg", pkg)
   // Inject faults at actual FFI operations without adding test branches to the
   // product runtime. The adapter must preserve the exact original JS exception.

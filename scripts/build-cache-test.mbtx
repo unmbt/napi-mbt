@@ -21,8 +21,8 @@ async fn main {
   defer @fs.remove(temp, recursive=true)
   let dir = temp + "/project"
   ignore(run(binary, ["init", dir, "--name", "cache-fixture"]))
-  @fs.write_text(dir + "/moon.mod", "name = \"test/cache-fixture\"\npreferred_target = \"native\"\n")
-  let pkg = @fs.read_text(dir + "/moon.pkg").replace_all(old="import {", new="import { \"test/cache-fixture/dependency\" @dep,").replace_all(old="\"stub.c\"", new="\"stub.c\", \"extra.c\"")
+  @fs.write_text(dir + "/moon.mod", "name = \"test/cache-fixture\"\npreferred_target = \"native\"\nimport { \"unmbt/napi-mbt@0.4.0\" }\n")
+  let pkg = "import { \"test/cache-fixture/dependency\" @dep }\npkgtype(kind: \"foreign_library\")\noptions(\"native-stub\": [\"extra.c\"], link: { \"native\": { \"stub-cc-flags\": \"\" } })\n"
   @fs.write_text(dir + "/moon.pkg", pkg)
   let source = "///|\nextern \"c\" fn header_value() -> Int = \"fixture_header_value\"\n///|\n#export_name(\"answer\")\npub fn answer() -> Int { header_value() + helper() + @dep.value() }\n"
   @fs.write_text(dir + "/lib.mbt", source)
@@ -42,7 +42,12 @@ async fn main {
   let keys = @fs.readdir(cache).filter(name => name != "toolchain.json")
   assert_eq(keys.length(), 1)
   let workspace = cache + "/" + keys[0] + "/workspace"
-  let stamp = @fs.mtime(workspace + "/napi_runtime.mbt")
+  let runtime_file = if @fs.exists(workspace + "/.mooncakes/unmbt/napi-mbt/runtime/napi_runtime.mbt") {
+    workspace + "/.mooncakes/unmbt/napi-mbt/runtime/napi_runtime.mbt"
+  } else {
+    workspace + "/.napi-mbt/deps/napi-mbt/runtime/napi_runtime.mbt"
+  }
+  let stamp = @fs.mtime(runtime_file)
   let warm : Array[UInt64] = []
   let cold : Array[UInt64] = []
   let repetitions = if @env.args().contains("--quick") { 1 } else { 3 }
@@ -51,7 +56,7 @@ async fn main {
     assert_true(log.contains("no work to do"), msg=log)
     warm.push(elapsed)
   }
-  assert_eq(@fs.mtime(workspace + "/napi_runtime.mbt"), stamp)
+  assert_eq(@fs.mtime(runtime_file), stamp)
   for _ in 0..<repetitions { cold.push(run(binary, build + ["--no-cache"]).1); answer(16) }
   warm.sort(); cold.sort()
   let reduction = 1.0 - warm[repetitions / 2].to_double() / cold[repetitions / 2].to_double()
@@ -67,7 +72,7 @@ async fn main {
   @fs.write_text(dir + "/helper.mbt", "///|\nfn helper() -> Int { 2 }\n")
   ignore(run(binary, ["prepublish", dir, "--target", target], ok=false))
   ignore(run(binary, build)); answer(17)
-  assert_eq(@fs.mtime(workspace + "/napi_runtime.mbt"), stamp)
+  assert_eq(@fs.mtime(runtime_file), stamp)
   @fs.write_text(dir + "/value.h", "#define VALUE 20\n")
   ignore(run(binary, build)); answer(27)
   @fs.write_text(dir + "/dependency/value.mbt", "///|\npub fn value() -> Int { 6 }\n")

@@ -34,7 +34,11 @@ fn validate_builder(builder : String, is_windows : Bool) -> Unit raise {
 }
 
 ///|
-async fn detect_toolchain(dir : String, builder : String) -> NativeToolchain {
+async fn detect_toolchain(
+  dir : String,
+  builder : String,
+  source_dir~ : String = ".",
+) -> NativeToolchain {
   validate_builder(builder, windows())
   let moon = require_command("moon")
   let cmake = require_command("cmake")
@@ -133,7 +137,7 @@ async fn detect_toolchain(dir : String, builder : String) -> NativeToolchain {
     if find_command("ninja") is Some(_) {
       args.append(["-G", "Ninja"])
     }
-    if configured_native_compiler(dir, builder) is Some(compiler) {
+    if configured_native_compiler(dir, builder, source_dir~) is Some(compiler) {
       args.push("-DCMAKE_C_COMPILER=" + compiler)
     }
   }
@@ -190,7 +194,11 @@ async fn doctor(directory : String, json : Bool) -> Unit {
   let report = try {
     let dir = @fs.realpath(directory)
     let conf = config(dir)
-    let toolchain = detect_toolchain(dir, conf.builder)
+    let toolchain = detect_toolchain(
+      dir,
+      conf.builder,
+      source_dir=conf.source_dir,
+    )
     defer @async.protect_from_cancel(() => toolchain.close())
     toolchain.report
   } catch {

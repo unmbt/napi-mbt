@@ -17,8 +17,12 @@ async fn main {
   defer @fs.remove(temp, recursive=true)
   let dir = temp + "/fixture"
   checked(binary, ["init", dir, "--name", "p2-fixture"])
-  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":7}")
+  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":7,\"runtime\":\"package\"}")
+  @fs.write_text(dir + "/moon.pkg", "import { \"unmbt/napi-mbt/runtime\" @napi }\npkgtype(kind: \"foreign_library\")\n")
   let source =
+    #|///|
+    #|using @napi { type NapiEnv, type NapiObject, set_String }
+    #|
     #|///|
     #|pub(all) enum Role {
     #|  /// @napi value("admin-role")

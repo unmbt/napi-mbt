@@ -27,7 +27,7 @@ async fn main {
   let ccflags = if windows { "/DUSER_CC=1" } else { "-DUSER_CC=1" }
   let stubflags = if windows { "/DUSER_STUB=40" } else { "-DUSER_STUB=40" }
   let links = if windows { "user32.lib" } else { "-lm" }
-  let pkg = "import { \"moonbitlang/core/encoding/utf8\", \"isolation-fixture/native_dep\" }\npkgtype(kind: \"foreign_library\")\noptions(\"native-stub\": [\"stub.c\", \"extra.c\"], link: {\"native\": {\"cc-flags\": \"\{ccflags}\", \"stub-cc-flags\": \"\{stubflags}\", \"cc-link-flags\": \"\{links}\", \"exports\": [\"keep\"]}})\n"
+  let pkg = "import { \"isolation-fixture/native_dep\" }\npkgtype(kind: \"foreign_library\")\noptions(\"native-stub\": [\"extra.c\"], link: {\"native\": {\"cc-flags\": \"\{ccflags}\", \"stub-cc-flags\": \"\{stubflags}\", \"cc-link-flags\": \"\{links}\", \"exports\": [\"keep\"]}})\n"
   @fs.write_text(project + "/moon.pkg", pkg)
   let stub =
     #|#include <moonbit.h>

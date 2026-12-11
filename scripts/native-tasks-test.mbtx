@@ -19,9 +19,9 @@ async fn main {
   defer @fs.remove(temp, recursive=true)
   let dir = temp + "/project"
   checked(binary, ["init", dir, "--name", "native-tasks-fixture"])
-  @fs.write_text(dir + "/moon.mod", "name = \"test/native-tasks\"\npreferred_target = \"native\"\nimport { \"moonbitlang/async@0.22.10\" }\n")
+  @fs.write_text(dir + "/moon.mod", "name = \"test/native-tasks\"\npreferred_target = \"native\"\nimport { \"unmbt/napi-mbt@0.4.0\", \"moonbitlang/async@0.22.10\" }\n")
   checked("moon", ["check", "--target", "native"], cwd=dir)
-  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":8,\"nativeTasks\":{\"compute\":\"fixture_task\"}}")
+  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":8,\"runtime\":\"package\",\"nativeTasks\":{\"compute\":\"fixture_task\"}}")
   @fs.write_binary(dir + "/tasks.c", @fs.read_binary("scripts/fixtures/native_tasks.c"))
   let source =
     #|///|
@@ -44,7 +44,7 @@ async fn main {
   @fs.write_text(dir + "/lib.mbt", source)
   let asan = @env.args().contains("--asan")
   let flags = if !asan { "" } else if @env.get_env_var("OS") == Some("Windows_NT") { "/fsanitize=address /Z7" } else { "-fsanitize=address -fno-omit-frame-pointer -g" }
-  @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg").replace_all(old="\"stub.c\"", new="\"stub.c\", \"tasks.c\"").replace_all(old="\"cc-flags\": \"\"", new="\"cc-flags\": \"" + flags + "\"").replace_all(old="\"stub-cc-flags\": \"\"", new="\"stub-cc-flags\": \"" + flags + "\""))
+  @fs.write_text(dir + "/moon.pkg", "pkgtype(kind: \"foreign_library\")\noptions(\"native-stub\": [\"tasks.c\"], link: { \"native\": { \"cc-flags\": \"" + flags + "\", \"stub-cc-flags\": \"" + flags + "\" } })\n")
   checked(binary, ["build", dir, "--release"])
   let target = @fs.readdir(dir + "/artifacts")[0]
   let output = root + "/.napi-mbt/" + (if asan { "native-tasks-asan" } else { "native-tasks-smoke" })

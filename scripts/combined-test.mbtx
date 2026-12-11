@@ -38,17 +38,15 @@ async fn main {
   defer @fs.remove(temp, recursive=true)
   let dir = temp + "/project"
   ignore(checked(binary, ["init", dir, "--name", "combined-fixture"]))
-  @fs.write_text(dir + "/moon.mod", "name = \"test/combined\"\npreferred_target = \"native\"\nimport { \"moonbitlang/async@0.22.10\" }\n")
+  @fs.write_text(dir + "/moon.mod", "name = \"test/combined\"\npreferred_target = \"native\"\nimport { \"unmbt/napi-mbt@0.4.0\", \"moonbitlang/async@0.22.10\" }\n")
+  @fs.write_text(dir + "/moon.pkg", "import { \"unmbt/napi-mbt/runtime\" @napi }\npkgtype(kind: \"foreign_library\")\n")
   ignore(checked("moon", ["check", "--target", "native"], cwd=dir))
-  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":8,\"nativeTasks\":{\"uppercase\":\"uppercase_task\"},\"workerTasks\":[\"digest\"],\"workerPool\":{\"idleTimeoutMs\":100}}")
-  @fs.write_binary(dir + "/lib.mbt", @fs.read_binary("scripts/fixtures/combined.mbt.txt"))
+  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":8,\"runtime\":\"package\",\"nativeTasks\":{\"uppercase\":\"uppercase_task\"},\"workerTasks\":[\"digest\"],\"workerPool\":{\"idleTimeoutMs\":100}}")
+  @fs.write_text(dir + "/lib.mbt", "using @napi { type NapiUint8Array }\n" + @fs.read_text("scripts/fixtures/combined.mbt.txt"))
   @fs.write_binary(dir + "/tasks.c", @fs.read_binary("examples/native-tasks/tasks.c"))
-  @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg").replace_all(old="\"stub.c\"", new="\"stub.c\", \"tasks.c\""))
   let asan = @env.args().contains("--asan")
-  if asan {
-    let flags = if @env.get_env_var("OS") == Some("Windows_NT") { "/fsanitize=address /Z7" } else { "-fsanitize=address -fno-omit-frame-pointer -g" }
-    @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg").replace_all(old="\"cc-flags\": \"\"", new="\"cc-flags\": \"" + flags + "\"").replace_all(old="\"stub-cc-flags\": \"\"", new="\"stub-cc-flags\": \"" + flags + "\""))
-  }
+  let flags = if !asan { "" } else if @env.get_env_var("OS") == Some("Windows_NT") { "/fsanitize=address /Z7" } else { "-fsanitize=address -fno-omit-frame-pointer -g" }
+  @fs.write_text(dir + "/moon.pkg", "import { \"unmbt/napi-mbt/runtime\" @napi }\npkgtype(kind: \"foreign_library\")\noptions(\"native-stub\": [\"tasks.c\"], link: { \"native\": { \"cc-flags\": \"" + flags + "\", \"stub-cc-flags\": \"" + flags + "\" } })\n")
   ignore(checked(binary, ["build", dir, "--release"]))
   assert_true(checked(binary, ["build", dir, "--release", "--verbose"]).contains("no work to do"))
   println(checked("node", [root + "/scripts/combined.test.cjs", dir]))

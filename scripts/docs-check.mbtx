@@ -3,9 +3,98 @@ import { "moonbitlang/core/async", "moonbitlang/core/async/fs" }
 ----
 
 ///|
-async fn check(path : String) -> Unit {
+async fn pinned_async_version() -> String {
+  let source = @fs.read_text("cmd/napi-mbt-cli/async_patch.mbt")
+  let marker = "const PINNED_ASYNC_VERSION : String = \""
+  guard source.find(marker) is Some(start) else {
+    fail("Missing PINNED_ASYNC_VERSION in cmd/napi-mbt-cli/async_patch.mbt")
+  }
+  let rest = source[start + marker.length():]
+  guard rest.find("\"") is Some(end) else {
+    fail("Unterminated PINNED_ASYNC_VERSION literal")
+  }
+  rest[:end].to_owned()
+}
+
+///|
+async fn check(path : String, async_version : String) -> Unit {
   let source = @fs.read_text(path)
   if source.contains("devenv.com") { fail("Removed tool reference in " + path) }
+  if !path.has_suffix("project-layout-optimization.md") {
+    let prefix = "moonbitlang/async@"
+    let mut cursor = 0
+    while cursor < source.length() {
+      guard source[cursor:].find(prefix) is Some(offset) else { break }
+      let begin = cursor + offset + prefix.length()
+      let mut end = begin
+      while end < source.length() {
+        let ch = source[end]
+        if (ch >= '0' && ch <= '9') || ch == '.' {
+          end += 1
+        } else {
+          break
+        }
+      }
+      if end > begin {
+        let found = source[begin:end].to_owned()
+        if found != async_version {
+          fail(path + ": stale moonbitlang/async@" + found + " (expected " + async_version + ")")
+        }
+      }
+      cursor = end
+    }
+    let major_prefix = match async_version.find(".") {
+      Some(dot) => async_version[:dot + 1].to_owned()
+      None => async_version
+    }
+    for line in source.split("\n") {
+      let lower = line.to_lower()
+      if !lower.contains("async") { continue }
+      let text = line.to_owned()
+      let mut pos = 0
+      while pos < text.length() {
+        guard text[pos:].find(major_prefix) is Some(offset) else { break }
+        let begin = pos + offset
+        let prev_ok = begin == 0 ||
+          !(
+            (text[begin - 1] >= '0' && text[begin - 1] <= '9') ||
+            text[begin - 1] == '.' ||
+            text[begin - 1] == 'v'
+          )
+        let mut mid = begin + major_prefix.length()
+        while mid < text.length() && text[mid] >= '0' && text[mid] <= '9' {
+          mid += 1
+        }
+        if prev_ok &&
+          mid > begin + major_prefix.length() &&
+          mid < text.length() &&
+          text[mid] == '.' {
+          let mut end = mid + 1
+          while end < text.length() && text[end] >= '0' && text[end] <= '9' {
+            end += 1
+          }
+          let next_ok = end == text.length() ||
+            !(
+              (text[end] >= '0' && text[end] <= '9') ||
+              text[end] == '.' ||
+              text[end] == '+'
+            )
+          if end > mid + 1 && next_ok {
+            let found = text[begin:end].to_owned()
+            if found != async_version {
+              fail(
+                path + ": stale async version " + found + " (expected " +
+                async_version + ")",
+              )
+            }
+            pos = end
+            continue
+          }
+        }
+        pos = begin + major_prefix.length()
+      }
+    }
+  }
   let segments = path.split("/").to_array()
   let base = segments[:segments.length() - 1].map(s => s.to_owned()).join("/")
   let mut offset = 0
@@ -22,22 +111,23 @@ async fn check(path : String) -> Unit {
 }
 
 ///|
-async fn visit(directory : String) -> Unit {
+async fn visit(directory : String, async_version : String) -> Unit {
   for name in @fs.readdir(directory) {
     if name.has_prefix(".") || name == "_build" || name == "node_modules" { continue }
     let path = directory + "/" + name
-    if @fs.kind(path) == Directory { visit(path) }
-    else if name.has_suffix(".md") { check(path) }
+    if @fs.kind(path) == Directory { visit(path, async_version) }
+    else if name.has_suffix(".md") { check(path, async_version) }
   }
 }
 
 ///|
 async fn main {
+  let async_version = pinned_async_version()
   for name in @fs.readdir(".") {
-    if name.has_suffix(".md") { check("./" + name) }
+    if name.has_suffix(".md") { check("./" + name, async_version) }
   }
-  visit(".githooks")
-  visit("docs")
-  visit("examples")
-  println("Documentation links and removed-tool checks passed")
+  visit(".githooks", async_version)
+  visit("docs", async_version)
+  visit("examples", async_version)
+  println("Documentation links, pinned async version (\{async_version}), and removed-tool checks passed")
 }

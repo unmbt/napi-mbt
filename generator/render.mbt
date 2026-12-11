@@ -9,6 +9,7 @@ pub fn render(
   esm~ : Bool = true,
   worker_tasks~ : Array[String] = [],
   runtime_prefix~ : String = "",
+  out_dir_depth~ : Int32 = 0,
 ) -> Array[(String, String)] raise {
   validate_ir(source, napi_version)
   let exports = source.exports
@@ -45,6 +46,7 @@ pub fn render(
     package_version,
     napi_version,
     workers=!worker_tasks.is_empty(),
+    out_dir_depth~,
   )
   let types = declarations(
     exports,
@@ -77,12 +79,18 @@ pub fn render(
         module_exports=source.module_exports is Some(_),
       ),
     ),
-    ("index.d.ts", if cjs { types } else { esm_types }),
   ]
-  if cjs {
+  if cjs && esm {
+    outputs.append([
+      ("index.d.ts", types),
+      ("index.cjs", cjs_loader),
+      ("index.d.cts", types),
+      ("index.mjs", esm_loader),
+      ("index.d.mts", esm_types),
+    ])
+  } else if cjs {
     outputs.append([("index.cjs", cjs_loader), ("index.d.cts", types)])
-  }
-  if esm {
+  } else {
     outputs.append([("index.mjs", esm_loader), ("index.d.mts", esm_types)])
   }
   outputs

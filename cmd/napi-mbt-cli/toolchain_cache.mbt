@@ -13,6 +13,7 @@ async fn toolchain_signature(
   dir : String,
   builder : String,
   report : Json,
+  source_dir~ : String = ".",
 ) -> Json {
   let result : Map[String, Json] = Map([])
   for
@@ -76,7 +77,7 @@ async fn toolchain_signature(
     }
     result["sdk"] = Json(sdk)
   } else {
-    let compiler = configured_native_compiler(dir, builder).unwrap_or(
+    let compiler = configured_native_compiler(dir, builder, source_dir~).unwrap_or(
       require_command("cc"),
     )
     paths.push(compiler)
@@ -129,6 +130,7 @@ async fn build_toolchain(
   dir : String,
   builder : String,
   reuse : Bool,
+  source_dir~ : String = ".",
 ) -> NativeToolchain {
   let path = dir + "/.napi-mbt/cache/toolchain.json"
   if reuse && @fs.exists(path) {
@@ -143,7 +145,7 @@ async fn build_toolchain(
         } else {
         fail("Invalid toolchain cache")
       }
-      if toolchain_signature(dir, builder, report) != signature {
+      if toolchain_signature(dir, builder, report, source_dir~) != signature {
         None
       } else {
         let librarian = match library {
@@ -160,11 +162,16 @@ async fn build_toolchain(
       return toolchain
     }
   }
-  let toolchain = detect_toolchain(dir, builder)
+  let toolchain = detect_toolchain(dir, builder, source_dir~)
   errdefer @async.protect_from_cancel(() => toolchain.close())
   if reuse {
     mkdirp(dir + "/.napi-mbt/cache")
-    let signature = toolchain_signature(dir, builder, toolchain.report)
+    let signature = toolchain_signature(
+      dir,
+      builder,
+      toolchain.report,
+      source_dir~,
+    )
     write_json(path, {
       "signature": signature,
       "report": toolchain.report,

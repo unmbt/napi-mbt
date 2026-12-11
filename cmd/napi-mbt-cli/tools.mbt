@@ -14,7 +14,54 @@ fn lexical_compare(a : String, b : String) -> Int32 {
 }
 
 ///|
+fn normalize_path(path : String) -> String {
+  let mut normalized = path.replace_all(old="\\", new="/")
+  while normalized.length() > 1 &&
+        normalized.has_suffix("/") &&
+        !(normalized.length() == 3 && normalized[1] == ':') {
+    normalized = normalized[:normalized.length() - 1].to_owned()
+  }
+  normalized
+}
+
+///|
+fn join_path(base : String, child : String) -> String {
+  let left = normalize_path(base)
+  let mut right = child.replace_all(old="\\", new="/")
+  while right.has_prefix("/") {
+    right = right[1:].to_owned()
+  }
+  while right.length() > 1 && right.has_suffix("/") {
+    right = right[:right.length() - 1].to_owned()
+  }
+  if right.is_empty() || right == "." {
+    left
+  } else if left.is_empty() {
+    right
+  } else if left.has_suffix("/") {
+    left + right
+  } else {
+    left + "/" + right
+  }
+}
+
+///|
+fn parent_dir(path : String) -> String? {
+  let normalized = normalize_path(path)
+  match normalized.rev_find("/") {
+    Some(slash) if slash > 0 =>
+      if slash == 2 && normalized[1] == ':' {
+        None
+      } else {
+        Some(normalized[:slash].to_owned())
+      }
+    _ => None
+  }
+}
+
+///|
 async fn mkdirp(path : String, recursive~ : Bool = true) -> Unit {
+  let path = normalize_path(path)
   if @fs.exists(path) {
     if @fs.kind(path) != Directory {
       fail("Not a directory: \{path}")

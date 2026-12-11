@@ -24,31 +24,31 @@ pub fn tuple(value : (String, Int, Bool?)) -> (String, Int, Bool?) { value }
 
 ///|
 #export_name("tomorrow")
-pub fn tomorrow(value : NapiDate) -> NapiDate {
-  NapiDate::new(value.milliseconds() + 86400000.0)
+pub fn tomorrow(value : @napi.NapiDate) -> @napi.NapiDate {
+  @napi.NapiDate::new(value.milliseconds() + 86400000.0)
 }
 
 ///|
 #export_name("symbol")
-pub fn symbol(value : NapiSymbol) -> NapiSymbol { value }
+pub fn symbol(value : @napi.NapiSymbol) -> @napi.NapiSymbol { value }
 
 ///|
 #export_name("set")
-pub fn set(value : NapiSet[Int]) -> NapiSet[Int] { value }
+pub fn set(value : @napi.NapiSet[Int]) -> @napi.NapiSet[Int] { value }
 
 ///|
 /// Early exit closes the source, including a JavaScript generator's finally.
 #export_name("first")
-pub fn first(value : NapiIterator[Int]) -> Int? raise {
+pub fn first(value : @napi.NapiIterator[Int]) -> Int? raise {
   defer (value.close() catch { _ => () })
   value.next()
 }
 
 ///|
 #export_name("range")
-pub fn range(limit : Int) -> NapiIterator[Int] raise {
+pub fn range(limit : Int) -> @napi.NapiIterator[Int] raise {
   let current = Ref(0)
-  NapiIterator::new(() => {
+  @napi.NapiIterator::new(() => {
     if current.val >= limit { None } else {
       let value = current.val
       current.val += 1

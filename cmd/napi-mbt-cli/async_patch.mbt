@@ -1,4 +1,100 @@
 ///|
+const PINNED_ASYNC_VERSION : String = "0.22.10"
+
+///|
+let package_runtime_symbols : ReadOnlyArray[String] = [
+  "NapiEnv", "NapiValue", "NapiDeferred", "NapiReference", "NapiCallback", "NapiError",
+  "napi_promise_new", "napi_promise_resolve", "napi_promise_reject", "napi_failure",
+  "result_from_status", "throw_napi_error", "moonbit_dummy_napi_value", "napi_closure_new",
+  "set_Unit", "set_Bool", "get_Bool", "napi_error_value", "napi_is_nullish", "napi_require_object",
+  "napi_null", "napi_undefined", "napi_field_get", "napi_field_set", "napi_array_new",
+  "napi_object_new",
+]
+
+///|
+fn is_ident_start(c : UInt16) -> Bool {
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+///|
+fn is_ident_continue(c : UInt16) -> Bool {
+  is_ident_start(c) || (c >= '0' && c <= '9')
+}
+
+///|
+fn qualify_runtime_symbols(source : String, rt : String) -> String {
+  if rt.is_empty() {
+    return source
+  }
+  let out = StringBuilder()
+  let n = source.length()
+  let mut i = 0
+  while i < n {
+    let c = source[i]
+    if (c == '/' && i + 1 < n && source[i + 1] == '/') ||
+      ((c == '#' || c == '$') && i + 1 < n && source[i + 1] == '|') {
+      let start = i
+      while i < n && source[i] != '\n' {
+        i += 1
+      }
+      out.write_string(source[start:i].to_owned())
+      continue
+    }
+    if (c == 'b' || c == 'B') && i + 1 < n && source[i + 1] == '"' {
+      let start = i
+      i += 2
+      while i < n && source[i] != '"' && source[i] != '\n' {
+        if source[i] == '\\' && i + 1 < n {
+          i += 1
+        }
+        i += 1
+      }
+      if i < n {
+        i += 1
+      }
+      out.write_string(source[start:i].to_owned())
+      continue
+    }
+    if c == '"' || c == '\'' {
+      let quote = c
+      let start = i
+      i += 1
+      while i < n && source[i] != quote && source[i] != '\n' {
+        if source[i] == '\\' && i + 1 < n {
+          i += 1
+        }
+        i += 1
+      }
+      if i < n {
+        i += 1
+      }
+      out.write_string(source[start:i].to_owned())
+      continue
+    }
+    if is_ident_start(c) {
+      let start = i
+      i += 1
+      while i < n && is_ident_continue(source[i]) {
+        i += 1
+      }
+      let ident = source[start:i].to_owned()
+      let already_qualified = (
+          start > 0 && (source[start - 1] == '.' || source[start - 1] == '@')
+        ) ||
+        (start >= 2 && source[start - 1] == ':' && source[start - 2] == ':')
+      if !already_qualified && package_runtime_symbols.contains(ident) {
+        out.write_string(rt)
+      }
+      out.write_string(ident)
+      continue
+    }
+    out.write_string(source[i:i + 1].to_owned())
+    i += 1
+  }
+  out.to_string()
+}
+
+///|
 fn adapter_checksum(text : String) -> String {
   let mut digest = 14695981039346656037UL
   for byte in @utf8.encode(text) {
@@ -12,16 +108,19 @@ fn adapter_checksum(text : String) -> String {
 /// applying any replacements; never patch the user's dependency cache.
 async fn patch_async_dependency(
   workspace : String,
+  source_dir~ : String = ".",
   is_package_runtime~ : Bool = false,
+  runtime_dir~ : String? = None,
+  runtime_alias~ : String = "napi",
 ) -> Unit {
   let assets = @assets.files()
-  let root = workspace + "/.mooncakes/moonbitlang/async"
-  if !@fs.exists(root + "/moon.mod") {
+  let root = join_path(workspace, ".mooncakes/moonbitlang/async")
+  if !@fs.exists(join_path(root, "moon.mod")) {
     fail(
-      "Async exports require moonbitlang/async@0.22.10; run moon add moonbitlang/async@0.22.10 first",
+      "Async exports require moonbitlang/async@\{PINNED_ASYNC_VERSION}; run moon add moonbitlang/async@\{PINNED_ASYNC_VERSION} first",
     )
   }
-  let manifest = read_text(root + "/moon.mod")
+  let manifest = read_text(join_path(root, "moon.mod"))
   let tokens = package_tokens(manifest)
   let mut version : String? = None
   for i, token in tokens {
@@ -31,9 +130,9 @@ async fn patch_async_dependency(
       break
     }
   }
-  if version != Some("0.22.10") {
+  if version != Some(PINNED_ASYNC_VERSION) {
     fail(
-      "Async adapter requires exactly moonbitlang/async 0.22.10; found " +
+      "Async adapter requires exactly moonbitlang/async \{PINNED_ASYNC_VERSION}; found " +
       version.unwrap_or("no version"),
     )
   }
@@ -50,12 +149,14 @@ async fn patch_async_dependency(
     if path.contains("..") || !path.has_prefix("src/") {
       fail("Invalid async adapter path")
     }
-    let target = root + "/" + path
+    let target = join_path(root, path)
     match before {
       String(checksum) => {
         let source = @fs.read_text(target).replace_all(old="\r\n", new="\n")
         if adapter_checksum(source) != checksum {
-          fail("Async 0.22.10 source checksum mismatch: \{path}")
+          fail(
+            "Async \{PINNED_ASYNC_VERSION} source checksum mismatch: \{path}",
+          )
         }
       }
       Null =>
@@ -70,11 +171,11 @@ async fn patch_async_dependency(
     }
     outputs.push((target, patched))
   }
-  mkdirp(root + "/src/napi_host")
+  mkdirp(join_path(root, "src/napi_host"))
   for (path, text) in outputs {
     write_text_file(path, text)
   }
-  let event_package = root + "/src/internal/event_loop/moon.pkg"
+  let event_package = join_path(root, "src/internal/event_loop/moon.pkg")
   write_text_file(
     event_package,
     append_package_import(
@@ -83,32 +184,45 @@ async fn patch_async_dependency(
       "io",
     ),
   )
+  let pkg_dir = source_path(workspace, source_dir)
+  let rt = "@" + runtime_alias + "."
   for name in ["napi_async.h", "napi_async.mbt", "LIBUV-LICENSE"] {
     let target = if name == "napi_async.h" && is_package_runtime {
-      mkdirp(workspace + "/.napi-mbt/include")
-      workspace + "/.napi-mbt/include/" + name
+      match runtime_dir {
+        Some(dir) => join_path(dir, name)
+        None => {
+          mkdirp(join_path(workspace, ".napi-mbt/include"))
+          join_path(workspace, ".napi-mbt/include/" + name)
+        }
+      }
     } else {
-      workspace + "/" + name
+      join_path(pkg_dir, name)
     }
     let text = if name == "napi_async.mbt" && is_package_runtime {
-      "using @napi {\n  type NapiEnv,\n  type NapiValue,\n  type NapiDeferred,\n  napi_promise_new,\n  napi_promise_resolve,\n  napi_promise_reject,\n  napi_failure,\n  result_from_status,\n  throw_napi_error,\n  moonbit_dummy_napi_value,\n  napi_field_get,\n  napi_undefined,\n  get_Bool,\n}\n\n" +
-      assets["async/" + name]
+      "///|\nextern \"c\" fn napi_reference_empty() -> \{rt}NapiReference = \"napi_mbt_callback_empty\"\n\n///|\n#borrow(result)\nextern \"c\" fn napi_is_promise(\n  env : \{rt}NapiEnv,\n  value : \{rt}NapiValue,\n  result : Ref[Bool],\n) -> Int32 = \"moonbit_napi_is_promise\"\n\n" +
+      qualify_runtime_symbols(assets["async/" + name], rt)
     } else {
       assets["async/" + name]
     }
     write_text_file(target, text)
   }
-  let pkg = read_text(workspace + "/moon.pkg")
+  let pkg_path = join_path(pkg_dir, "moon.pkg")
+  let pkg = read_text(pkg_path)
   if pkg.contains("@napi_mbt_async") {
     fail("Package alias @napi_mbt_async is reserved for the async adapter")
   }
   write_text_file(
-    workspace + "/moon.pkg",
+    pkg_path,
     append_package_import(pkg, "moonbitlang/async/napi_host", "napi_mbt_async"),
   )
-  let c_target = workspace +
-    "/" +
-    (if is_package_runtime { "napi_glue.c" } else { "stub.c" })
+  let c_target = if is_package_runtime {
+    match runtime_dir {
+      Some(dir) => join_path(dir, "stub.c")
+      None => join_path(pkg_dir, "napi_glue.c")
+    }
+  } else {
+    join_path(pkg_dir, "stub.c")
+  }
   write_text_file(
     c_target,
     read_text(c_target) + "\n#include \"napi_async.h\"\n",

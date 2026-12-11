@@ -16,12 +16,13 @@ For development, run `moon install ./cmd/napi-mbt-cli` in the source checkout.
 
 Without `--check`, generation validates the complete package before replacing
 managed files. `napi-mbt.json` is strict JSON; the generated
-`napi-mbt.schema.json` supplies editor validation. For example:
+`.napi-mbt/schema.json` supplies editor validation. For example:
 
 ```json
 {
-  "$schema": "./napi-mbt.schema.json",
+  "$schema": "./.napi-mbt/schema.json",
   "napiVersion": 8,
+  "runtime": "package",
   "builder": "auto",
   "cjs": true,
   "esm": true
@@ -48,7 +49,8 @@ Put exports in the root MoonBit package. The parser resolves exported signatures
 and referenced value types across that package's source files. Generic exports,
 unknown types and unsupported signatures fail with a filename and line.
 `///` documentation preceding an export or value type appears in declarations
-and `napi_manifest.json`; error explanations use the same validated IR.
+and `.napi-mbt/manifest.json` (and `napi_manifest.json` when prepared by
+`prepublish`); error explanations use the same validated IR.
 
 Read [types](../types.md), [classes/callbacks](../classes-callbacks.md),
 [async](../async.md), and [build/watch](../build.md). The

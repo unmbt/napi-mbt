@@ -74,6 +74,7 @@ fn syntax_error_line(node : @syntax.Node) -> Int32 {
 fn parse_function(
   node : @syntax.Node,
   filename : String,
+  runtime_alias~ : String = "napi",
 ) -> ParsedExport? raise {
   guard child(node, "attributes") is Some(attributes) else { return None }
   let attrs = attributes
@@ -101,7 +102,14 @@ fn parse_function(
     fail("\{location}: invalid export name")
   }
   Some(
-    parse_signature(node, filename, export_name, attr.line(), FunctionBinding),
+    parse_signature(
+      node,
+      filename,
+      export_name,
+      attr.line(),
+      FunctionBinding,
+      runtime_alias~,
+    ),
   )
 }
 
@@ -112,6 +120,7 @@ fn parse_signature(
   export_name : String,
   line : Int32,
   binding : BindingKind,
+  runtime_alias~ : String = "napi",
 ) -> ParsedExport raise {
   let location = "\{filename}:\{line}"
   let name = child(node, "function_identifier")
@@ -156,7 +165,7 @@ fn parse_signature(
     if has_default && !(label is OptionalLabeled) {
       fail("\{location}: default value requires optional parameter \{lhs}")
     }
-    let parsed_type = parse_value_type(raw_type, location, true)
+    let parsed_type = parse_value_type(raw_type, location, true, runtime_alias~)
     let value_type = if label is OptionalLabeled {
       if parsed_type is (EnvType | BufferViewType) {
         fail(
@@ -202,7 +211,7 @@ fn parse_signature(
   if ret.is_empty() {
     ret = "Unit"
   }
-  let return_type = parse_value_type(ret, location, false)
+  let return_type = parse_value_type(ret, location, false, runtime_alias~)
   let mut is_async = false
   for token in node.tokens() {
     if token == "fn" {
@@ -239,13 +248,14 @@ fn visit(
   filename : String,
   exports : Array[ParsedExport],
   features : Array[String],
+  runtime_alias~ : String = "napi",
 ) -> Unit raise {
   let kind = node.kind()
   if kind.contains("comment") || kind.contains("string") {
     return
   }
   if kind == "function_definition" {
-    if parse_function(node, filename) is Some(item) {
+    if parse_function(node, filename, runtime_alias~) is Some(item) {
       exports.push(item)
     }
   }
@@ -262,7 +272,7 @@ fn visit(
     }
   }
   for item in node.children() {
-    visit(item, filename, exports, features)
+    visit(item, filename, exports, features, runtime_alias~)
   }
 }
 
@@ -278,6 +288,7 @@ pub fn parse_sources(
   sources : Array[(String, String)],
   classes~ : Array[ClassConfig] = [],
   module_exports~ : String? = None,
+  runtime_alias~ : String = "napi",
 ) -> ParsedSource raise {
   let exports = []
   let features = []
@@ -304,7 +315,7 @@ pub fn parse_sources(
         }
       }
     }
-    visit(tree, filename, exports, features)
+    visit(tree, filename, exports, features, runtime_alias~)
   }
   let (all_classes, resolved_hook_name) = collect_doc_directives(
     declarations, functions, classes, module_exports,
@@ -340,6 +351,7 @@ pub fn parse_sources(
         "napi_mbt_module_exports",
         node.line(),
         FunctionBinding,
+        runtime_alias~,
       )
       if parsed.is_async {
         fail(
@@ -367,7 +379,7 @@ pub fn parse_sources(
     exports,
     features,
     types,
-    classes: parse_classes(all_classes, functions, declarations),
+    classes: parse_classes(all_classes, functions, declarations, runtime_alias~),
     module_exports: resolved_hook,
   }
   if !all_classes.is_empty() {
@@ -386,6 +398,7 @@ pub fn parse_sources(
         features,
         location,
         all_classes,
+        runtime_alias~,
       )
     }
     resolve_type(
@@ -395,6 +408,7 @@ pub fn parse_sources(
       features,
       location,
       all_classes,
+      runtime_alias~,
     )
   }
   for item in parsed.all_functions() {

@@ -1,0 +1,378 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+}
+----
+
+///|
+async fn checked(
+  program : String,
+  args : Array[String],
+  cwd? : StringView,
+) -> String {
+  let res = @async.with_timeout(300000, () => {
+    @process.run(program, args, cwd?, stdout=Collect, stderr=Collect)
+  })
+  let out = res.stdout_text()
+  let err = res.stderr_text()
+  if res.exit_code != 0 {
+    fail(program + " " + args.join(" ") + " failed:\n" + out + err)
+  }
+  out + err
+}
+
+///|
+async fn main {
+  let root = @fs.realpath(".")
+  let binary = @fs.realpath(
+    @env.args()
+    .get(1)
+    .unwrap_or("_build/native/release/build/cmd/napi-mbt-cli/napi-mbt-cli.exe"),
+  )
+  let temp = @fs.tmpdir(prefix="napi-mbt-layout-")
+  defer @fs.remove(temp, recursive=true)
+
+  // 1. Default init layout + root moon check/test with pub async fn + resolved .mooncakes cache hit
+  let async_dir = temp + "/async-clean"
+  ignore(checked(binary, ["init", async_dir, "--name", "async-clean"]))
+  for
+    absent in [
+      "stub.c", "napi_runtime_version.mbt", "napi_runtime.mbt", "napi_exports.mbt",
+      "napi_glue.c", "napi_manifest.json", "napi-mbt.schema.json", "bump.config.json",
+    ] {
+    assert_true(
+      !@fs.exists(async_dir + "/" + absent),
+      msg="Unexpected root file in default init: " + absent,
+    )
+  }
+  assert_true(@fs.exists(async_dir + "/.napi-mbt/manifest.json"))
+  assert_true(@fs.exists(async_dir + "/.napi-mbt/schema.json"))
+  let cfg_text = @fs.read_text(async_dir + "/napi-mbt.json")
+  assert_true(cfg_text.contains("\"runtime\": \"package\""))
+  assert_true(cfg_text.contains("\"$schema\": \"./.napi-mbt/schema.json\""))
+  let pkg_text = @fs.read_text(async_dir + "/moon.pkg")
+  assert_true(!pkg_text.contains("native-stub") && !pkg_text.contains("cc-flags"))
+
+  // Add moonbitlang/async + async export + MoonBit unit test, then verify root moon check & moon test work before and after build
+  @fs.write_text(
+    async_dir + "/moon.mod",
+    "name = \"test/async-clean\"\nversion = \"0.1.0\"\npreferred_target = \"native\"\nsupported_targets = \"native\"\nimport {\n  \"unmbt/napi-mbt@0.4.0\",\n  \"moonbitlang/async@0.22.10\",\n}\n",
+  )
+  @fs.write_text(
+    async_dir + "/moon.pkg",
+    "import {\n  \"moonbitlang/async\",\n}\n\npkgtype(kind: \"foreign_library\")\n",
+  )
+  @fs.write_text(
+    async_dir + "/napi-mbt.json",
+    "{\"$schema\":\"./.napi-mbt/schema.json\",\"napiVersion\":8,\"runtime\":\"package\",\"cjs\":true,\"esm\":true}\n",
+  )
+  @fs.write_text(
+    async_dir + "/lib.mbt",
+    "///|\n#export_name(\"mbt_add\")\npub fn add(a : Int32, b : Int32) -> Int32 {\n  a + b\n}\n\n///|\n#export_name(\"delayed_add\")\npub async fn delayed_add(a : Int32, b : Int32) -> Int32 {\n  @async.sleep(5)\n  a + b\n}\n\n///|\ntest \"pure logic works in root moon test\" {\n  assert_eq(add(10, 20), 30)\n}\n",
+  )
+  ignore(checked("moon", ["check", "--target", "native"], cwd=async_dir))
+  let first_log = checked(
+    binary,
+    ["build", async_dir, "--release", "--verbose"],
+  )
+  assert_true(
+    !first_log.contains("cache disabled"),
+    msg="Resolved .mooncakes package runtime must use incremental cache:\n" + first_log,
+  )
+  let second_log = checked(
+    binary,
+    ["build", async_dir, "--release", "--verbose"],
+  )
+  assert_true(
+    second_log.contains("no work to do"),
+    msg="Second build should hit incremental cache:\n" + second_log,
+  )
+  // Verify .mooncakes filtering inside cached workspace
+  let cache_root = async_dir + "/.napi-mbt/cache"
+  let partitions = @fs.readdir(cache_root).filter(n => n != "toolchain.json")
+  assert_eq(partitions.length(), 1)
+  let ws = cache_root + "/" + partitions[0] + "/workspace"
+  assert_true(!@fs.exists(ws + "/.mooncakes/moonbitlang/async/examples"))
+  assert_true(!@fs.exists(ws + "/.mooncakes/unmbt/napi-mbt/cmd"))
+  assert_true(@fs.exists(ws + "/.mooncakes/unmbt/napi-mbt/runtime/moon.pkg"))
+  // Root moon check MUST STILL PASS after build even with pub async fn!
+  assert_true(!@fs.exists(async_dir + "/napi_exports.mbt"))
+  assert_true(!@fs.exists(async_dir + "/napi_glue.c"))
+  ignore(checked("moon", ["check", "--target", "native"], cwd=async_dir))
+  ignore(
+    checked(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        "import a from './index.mjs'; import assert from 'node:assert/strict'; assert.equal(a.mbt_add(2, 3), 5); assert.equal(await a.delayed_add(4, 5), 9);",
+      ],
+      cwd=async_dir,
+    ),
+  )
+
+  // 2. outDir: "dist" + sourceDir: "src" + --no-ci + --emit-glue + prepublish + TypeScript
+  let src_dist = temp + "/src-dist"
+  ignore(
+    checked(binary, [
+      "init", src_dist, "--name", "layout-src-dist", "--out-dir", "dist", "--source-dir",
+      "src", "--no-ci",
+    ]),
+  )
+  assert_true(!@fs.exists(src_dist + "/.github"))
+  assert_true(!@fs.exists(src_dist + "/bump.config.json"))
+  assert_true(!@fs.exists(src_dist + "/lib.mbt"))
+  assert_true(!@fs.exists(src_dist + "/moon.pkg"))
+  assert_true(!@fs.exists(src_dist + "/index.cjs"))
+  assert_true(!@fs.exists(src_dist + "/index.mjs"))
+  assert_true(!@fs.exists(src_dist + "/index.d.ts"))
+  assert_true(@fs.exists(src_dist + "/src/lib.mbt"))
+  assert_true(@fs.exists(src_dist + "/src/moon.pkg"))
+  assert_true(@fs.exists(src_dist + "/dist/index.cjs"))
+  assert_true(@fs.exists(src_dist + "/dist/index.mjs"))
+  assert_true(@fs.exists(src_dist + "/dist/index.d.ts"))
+  assert_true(@fs.exists(src_dist + "/dist/index.d.cts"))
+  assert_true(@fs.exists(src_dist + "/dist/index.d.mts"))
+  @fs.write_text(
+    src_dist + "/src/lib_test.mbt",
+    "///|\ntest \"root moon test works with simplified moon.pkg\" {\n  assert_eq(add(2, 3), 5)\n}\n",
+  )
+  ignore(checked("moon", ["check", "--target", "native"], cwd=src_dist))
+  ignore(checked("moon", ["test", "--target", "native"], cwd=src_dist))
+  ignore(checked(binary, ["build", src_dist, "--release"]))
+  ignore(checked("moon", ["check", "--target", "native"], cwd=src_dist))
+  ignore(checked("moon", ["test", "--target", "native"], cwd=src_dist))
+  ignore(checked("node", ["test/smoke.cjs"], cwd=src_dist))
+  ignore(checked("node", ["test/smoke.mjs"], cwd=src_dist))
+  // --emit-glue writes only into .napi-mbt/generated/
+  ignore(checked(binary, ["generate", src_dist, "--emit-glue"]))
+  assert_true(@fs.exists(src_dist + "/.napi-mbt/generated/napi_exports.mbt"))
+  assert_true(@fs.exists(src_dist + "/.napi-mbt/generated/napi_glue.c"))
+  assert_true(!@fs.exists(src_dist + "/src/napi_exports.mbt"))
+  assert_true(!@fs.exists(src_dist + "/napi_exports.mbt"))
+  ignore(checked(binary, ["generate", src_dist, "--check", "--emit-glue"]))
+  let target = @fs.readdir(src_dist + "/artifacts")[0]
+  ignore(checked(binary, ["prepublish", src_dist, "--target", target]))
+  assert_true(@fs.exists(src_dist + "/napi_manifest.json"))
+  // generate --check MUST pass after prepublish!
+  ignore(checked(binary, ["generate", src_dist, "--check"]))
+  let pub_pkg = @json.parse(@fs.read_text(src_dist + "/package.json"))
+  assert_true(
+    pub_pkg
+    is {
+      "main": "dist/index.cjs",
+      "module": "dist/index.mjs",
+      "types": "dist/index.d.ts",
+      ..
+    },
+  )
+  // Rebuilding after prepublish cleans up orphaned root napi_manifest.json
+  ignore(checked(binary, ["build", src_dist, "--release"]))
+  assert_true(!@fs.exists(src_dist + "/napi_manifest.json"))
+
+  // 3. Subpackage sourceDir: "src" WITHOUT source = "src" in moon.mod + nested outDir "dist/js"
+  let subpkg = temp + "/subpkg-src"
+  ignore(
+    checked(binary, [
+      "init", subpkg, "--name", "subpkg-src", "--source-dir", "src", "--out-dir",
+      "dist/js", "--no-ci",
+    ]),
+  )
+  @fs.write_text(
+    subpkg + "/moon.mod",
+    "name = \"subpkg-src\"\nversion = \"0.1.0\"\npreferred_target = \"native\"\nsupported_targets = \"native\"\nimport {\n  \"unmbt/napi-mbt@0.4.0\",\n}\n",
+  )
+  ignore(checked(binary, ["build", subpkg, "--release"]))
+  ignore(checked("node", ["test/smoke.cjs"], cwd=subpkg))
+  ignore(checked("node", ["test/smoke.mjs"], cwd=subpkg))
+  let subpkg_target = @fs.readdir(subpkg + "/artifacts")[0]
+  ignore(checked(binary, ["prepublish", subpkg, "--target", subpkg_target]))
+  ignore(checked(binary, ["generate", subpkg, "--check"]))
+
+  // 4. --cjs-only + --with-release and --esm-only single-module layouts + NodeNext TS checks
+  let cjs_dir = temp + "/cjs-only"
+  ignore(
+    checked(binary, [
+      "init", cjs_dir, "--name", "cjs-only-addon", "--cjs-only", "--with-release",
+      "--no-ci",
+    ]),
+  )
+  assert_true(@fs.exists(cjs_dir + "/bump.config.json"))
+  assert_true(!@fs.exists(cjs_dir + "/.github"))
+  assert_true(@fs.exists(cjs_dir + "/index.cjs"))
+  assert_true(@fs.exists(cjs_dir + "/index.d.cts"))
+  assert_true(!@fs.exists(cjs_dir + "/index.d.ts"))
+  assert_true(!@fs.exists(cjs_dir + "/index.mjs"))
+  assert_true(!@fs.exists(cjs_dir + "/index.d.mts"))
+  assert_true(@fs.exists(cjs_dir + "/test/smoke.cjs"))
+  assert_true(!@fs.exists(cjs_dir + "/test/smoke.mjs"))
+  ignore(checked(binary, ["build", cjs_dir, "--release"]))
+  ignore(checked("node", ["test/smoke.cjs"], cwd=cjs_dir))
+
+  let esm_dir = temp + "/esm-only"
+  ignore(
+    checked(binary, [
+      "init", esm_dir, "--name", "esm-only-addon", "--esm-only", "--no-ci",
+    ]),
+  )
+  assert_true(!@fs.exists(esm_dir + "/bump.config.json"))
+  assert_true(@fs.exists(esm_dir + "/index.mjs"))
+  assert_true(@fs.exists(esm_dir + "/index.d.mts"))
+  assert_true(!@fs.exists(esm_dir + "/index.d.ts"))
+  assert_true(!@fs.exists(esm_dir + "/index.cjs"))
+  assert_true(!@fs.exists(esm_dir + "/index.d.cts"))
+  assert_true(!@fs.exists(esm_dir + "/test/smoke.cjs"))
+  assert_true(@fs.exists(esm_dir + "/test/smoke.mjs"))
+  ignore(checked(binary, ["build", esm_dir, "--release"]))
+  ignore(checked("node", ["test/smoke.mjs"], cwd=esm_dir))
+
+  // Verify strict NodeNext + Bundler TS resolution on installed single-module packages
+  let ts_consumer = temp + "/ts-consumer"
+  @fs.mkdir(ts_consumer + "/node_modules", recursive=true)
+  @fs.symlink(target=esm_dir, ts_consumer + "/node_modules/esm-only-addon")
+  @fs.symlink(target=cjs_dir, ts_consumer + "/node_modules/cjs-only-addon")
+  @fs.write_text(
+    ts_consumer + "/esm_check.mts",
+    "import addon, { mbt_add } from 'esm-only-addon';\nconst v: number = mbt_add(1, 2) + addon.mbt_add(3, 4);\n// @ts-expect-error bogus CJS default wrapper must not exist\naddon.default;\n",
+  )
+  @fs.write_text(
+    ts_consumer + "/cjs_check.cts",
+    "import { mbt_add } from 'cjs-only-addon';\nconst v: number = mbt_add(1, 2);\n",
+  )
+  ignore(
+    checked("node", [
+      root + "/node_modules/typescript/bin/tsc",
+      "--noEmit",
+      "--strict",
+      "--module",
+      "NodeNext",
+      "--moduleResolution",
+      "NodeNext",
+      ts_consumer + "/esm_check.mts",
+      ts_consumer + "/cjs_check.cts",
+    ]),
+  )
+  ignore(
+    checked("node", [
+      root + "/node_modules/typescript/bin/tsc",
+      "--noEmit",
+      "--strict",
+      "--module",
+      "ESNext",
+      "--moduleResolution",
+      "Bundler",
+      ts_consumer + "/esm_check.mts",
+    ]),
+  )
+  @fs.remove(ts_consumer + "/node_modules/esm-only-addon")
+  @fs.remove(ts_consumer + "/node_modules/cjs-only-addon")
+
+  // 5. init --source-dir src --runtime vendored
+  let vendored_src = temp + "/vendored-src"
+  ignore(
+    checked(binary, [
+      "init", vendored_src, "--name", "vendored-src", "--source-dir", "src", "--runtime",
+      "vendored", "--no-ci",
+    ]),
+  )
+  assert_true(@fs.exists(vendored_src + "/src/stub.c"))
+  assert_true(@fs.exists(vendored_src + "/src/napi_runtime_version.mbt"))
+  assert_true(!@fs.exists(vendored_src + "/stub.c"))
+  ignore(checked(binary, ["build", vendored_src, "--release"]))
+  ignore(checked("node", ["test/smoke.cjs"], cwd=vendored_src))
+  ignore(checked("node", ["test/smoke.mjs"], cwd=vendored_src))
+
+  // 6. outDir: "out" (non-dist) + workerTasks + switching outDir + custom runtime alias @rt
+  let worker_out = temp + "/worker-out"
+  ignore(
+    checked(binary, [
+      "init", worker_out, "--name", "worker-out", "--out-dir", "out", "--no-ci",
+    ]),
+  )
+  @fs.write_text(
+    worker_out + "/moon.pkg",
+    "import {\n  \"unmbt/napi-mbt/runtime\" @rt,\n}\n\npkgtype(kind: \"foreign_library\")\n",
+  )
+  @fs.write_text(
+    worker_out + "/lib.mbt",
+    "///|\n#export_name(\"mbt_add\")\npub fn add(a : Int32, b : Int32) -> Int32 { a + b }\n///|\n#export_name(\"echo_date\")\npub fn echo_date(d : @rt.NapiDate) -> @rt.NapiDate { d }\n",
+  )
+  @fs.write_text(
+    worker_out + "/napi-mbt.json",
+    "{\"napiVersion\":8,\"runtime\":\"package\",\"outDir\":\"out\",\"workerTasks\":[\"mbt_add\"],\"cjs\":true,\"esm\":true}\n",
+  )
+  ignore(checked(binary, ["build", worker_out, "--release"]))
+  assert_true(@fs.exists(worker_out + "/out/napi_workers.cjs"))
+  assert_true(@fs.exists(worker_out + "/out/napi_worker_entry.cjs"))
+  ignore(
+    checked(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        "import a from './out/index.mjs'; import assert from 'node:assert/strict'; assert.equal(await a.mbt_add(6, 7), 13); const d = new Date(123456); assert.equal(a.echo_date(d).getTime(), 123456);",
+      ],
+      cwd=worker_out,
+    ),
+  )
+  let wo_target = @fs.readdir(worker_out + "/artifacts")[0]
+  ignore(checked(binary, ["prepublish", worker_out, "--target", wo_target]))
+  // Switch outDir from "out" to "." and ensure stale out/* entries disappear from package.json["files"]
+  @fs.write_text(
+    worker_out + "/napi-mbt.json",
+    "{\"napiVersion\":8,\"runtime\":\"package\",\"outDir\":\".\",\"workerTasks\":[\"mbt_add\"],\"cjs\":true,\"esm\":true}\n",
+  )
+  ignore(checked(binary, ["generate", worker_out]))
+  let switched_pkg_text = @fs.read_text(worker_out + "/package.json")
+  assert_true(!switched_pkg_text.contains("\"out/index.cjs\""))
+  assert_true(switched_pkg_text.contains("\"index.cjs\""))
+
+  // 7. Existing user moon.work preserved by stage_package_runtime
+  let user_work = temp + "/user-work"
+  ignore(checked(binary, ["init", user_work, "--name", "user-work", "--no-ci"]))
+  @fs.mkdir(user_work + "/helper", recursive=true)
+  @fs.write_text(
+    user_work + "/helper/moon.mod",
+    "name = \"local/helper\"\nversion = \"0.1.0\"\npreferred_target = \"native\"\nsupported_targets = \"native\"\n",
+  )
+  @fs.write_text(user_work + "/helper/moon.pkg", "")
+  @fs.write_text(
+    user_work + "/helper/helper.mbt",
+    "///|\npub fn bonus() -> Int32 { 10 }\n",
+  )
+  @fs.write_text(
+    user_work + "/moon.work",
+    "members = [\n  \".\",\n  \"./helper\",\n]\n",
+  )
+  @fs.write_text(
+    user_work + "/moon.mod",
+    "name = \"user-work\"\nversion = \"0.1.0\"\npreferred_target = \"native\"\nsupported_targets = \"native\"\nimport {\n  \"unmbt/napi-mbt@0.4.0\",\n  \"local/helper@0.1.0\",\n}\n",
+  )
+  @fs.write_text(
+    user_work + "/moon.pkg",
+    "import {\n  \"local/helper\",\n}\n\npkgtype(kind: \"foreign_library\")\n",
+  )
+  @fs.write_text(
+    user_work + "/lib.mbt",
+    "///|\n#export_name(\"mbt_add\")\npub fn add(a : Int32, b : Int32) -> Int32 { a + b + @helper.bonus() }\n",
+  )
+  ignore(checked(binary, ["build", user_work, "--release"]))
+  ignore(
+    checked(
+      "node",
+      [
+        "-e",
+        "const a = require('./index.cjs'); require('node:assert/strict').equal(a.mbt_add(2, 3), 15);",
+      ],
+      cwd=user_work,
+    ),
+  )
+
+  println(
+    "Layout optimization tests passed (package default, async root check/test, .mooncakes cache filtering, outDir/sourceDir, vendored sourceDir, custom alias, workers+outDir, user moon.work, single-module TS NodeNext, prepublish/generate lifecycle, --emit-glue, --no-ci, --with-release)",
+  )
+}

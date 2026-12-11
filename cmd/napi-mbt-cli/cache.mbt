@@ -59,20 +59,71 @@ fn stable_json(value : Json) -> String {
 }
 
 ///|
-let generated_input_files : Array[String] = [
+let internal_generated_files : Array[String] = [
   "napi_exports.mbt", "napi_glue.c", "napi_manifest.json", "napi-mbt.schema.json",
-  "index.cjs", "index.mjs", "index.d.ts", "index.d.cts", "index.d.mts", "napi_native_exports.mbt",
-  "napi_native_tasks.mbt", "napi_workers.cjs", "napi_worker_entry.cjs",
+  "napi_native_exports.mbt", "napi_native_tasks.mbt", ".napi-mbt/manifest.json",
+  ".napi-mbt/schema.json",
 ]
 
 ///|
-async fn input_snapshot(dir : String, excluded : Array[String]) -> Json {
+let consumer_generated_files : Array[String] = [
+  "index.cjs", "index.mjs", "index.d.ts", "index.d.cts", "index.d.mts", "napi_workers.cjs",
+  "napi_worker_entry.cjs",
+]
+
+///|
+fn is_generated_output_path(
+  key : String,
+  out_dir~ : String = ".",
+  source_dir~ : String = ".",
+) -> Bool {
+  if internal_generated_files.contains(key) {
+    return true
+  }
+  let src_pref = source_prefix(source_dir)
+  if !src_pref.is_empty() && key.has_prefix(src_pref) {
+    let rel = key[src_pref.length():].to_owned()
+    if [
+        "napi_exports.mbt", "napi_glue.c", "napi_native_exports.mbt", "napi_native_tasks.mbt",
+      ].contains(rel) {
+      return true
+    }
+  }
+  let prefix = out_prefix(out_dir)
+  if prefix.is_empty() {
+    consumer_generated_files.contains(key)
+  } else {
+    key.has_prefix(prefix) &&
+    consumer_generated_files.contains(key[prefix.length():].to_owned())
+  }
+}
+
+///|
+async fn input_snapshot(
+  dir : String,
+  excluded : Array[String],
+  conf? : Config,
+) -> Json {
+  let (out_dir, source_dir) = match conf {
+    Some(c) => (c.out_dir, c.source_dir)
+    None =>
+      try {
+        let c = config(dir)
+        (c.out_dir, c.source_dir)
+      } catch {
+        _ => (".", ".")
+      }
+  }
   let files : Map[String, Json] = Map([])
   async fn walk(
     path : String,
     relative : String,
     ancestors : Array[String],
+    mooncakes_depth : Int32,
+    mooncakes_owner : String?,
+    mooncakes_module : String?,
   ) -> Unit {
+    let path = normalize_path(path)
     let canonical = @fs.realpath(path)
     if excluded.contains(canonical) {
       return
@@ -87,14 +138,23 @@ async fn input_snapshot(dir : String, excluded : Array[String]) -> Json {
         continue
       }
       let key = relative + name
-      if generated_input_files.contains(key) ||
+      if is_generated_output_path(key, out_dir~, source_dir~) ||
         name.has_suffix(".mbti") ||
         name.has_suffix(".node") {
         continue
       }
-      let full = path + "/" + name
-      if @fs.kind(full) == Directory {
-        walk(full, key + "/", parents)
+      let full = join_path(path, name)
+      let is_dir = @fs.kind(full) == Directory
+      if is_ignored_mooncakes_entry(
+          mooncakes_depth, mooncakes_module, name, is_dir,
+        ) {
+        continue
+      }
+      if is_dir {
+        let (next_depth, next_owner, next_module) = next_mooncakes_state(
+          mooncakes_depth, mooncakes_owner, mooncakes_module, name,
+        )
+        walk(full, key + "/", parents, next_depth, next_owner, next_module)
       } else if key == "package.json" {
         let pkg = read_object(full)
         files[key] = Json(
@@ -110,7 +170,7 @@ async fn input_snapshot(dir : String, excluded : Array[String]) -> Json {
       }
     }
   }
-  walk(dir, "", [])
+  walk(dir, "", [], 0, None, None)
   Json(files)
 }
 
@@ -122,6 +182,9 @@ async fn sync_cache_tree(
   destination : String,
   metadata : String,
 ) -> Unit {
+  let source = normalize_path(source)
+  let destination = normalize_path(destination)
+  let metadata = normalize_path(metadata)
   let previous = if @fs.exists(metadata) {
     try {
       let value = read_object(metadata, required=true)
@@ -156,9 +219,9 @@ async fn sync_cache_tree(
   // Remove vanished inputs before copying, including a file replaced by a
   // directory. Only paths from validated cache metadata can be removed.
   for key, _ in previous {
-    if !@fs.exists(source + "/" + key) ||
-      @fs.kind(source + "/" + key) == Directory {
-      let obsolete = destination + "/" + key
+    let src_key = join_path(source, key)
+    if !@fs.exists(src_key) || @fs.kind(src_key) == Directory {
+      let obsolete = join_path(destination, key)
       if @fs.exists(obsolete) {
         @fs.remove(obsolete)
       }
@@ -168,17 +231,27 @@ async fn sync_cache_tree(
     }
   }
   async fn sync(relative : String) -> Unit {
-    if @fs.exists(destination + "/" + relative) &&
-      @fs.kind(destination + "/" + relative, follow_symlink=false) != Directory {
+    let dst_dir = if relative.is_empty() {
+      destination
+    } else {
+      join_path(destination, relative)
+    }
+    let src_dir = if relative.is_empty() {
+      source
+    } else {
+      join_path(source, relative)
+    }
+    if @fs.exists(dst_dir) &&
+      @fs.kind(dst_dir, follow_symlink=false) != Directory {
       fail("Unexpected directory link in build cache")
     }
-    mkdirp(destination + "/" + relative)
-    for name in @fs.readdir(source + "/" + relative, sort=true) {
-      let key = relative + name
-      let src = source + "/" + key
-      let dst = destination + "/" + key
+    mkdirp(dst_dir)
+    for name in @fs.readdir(src_dir, sort=true) {
+      let key = if relative.is_empty() { name } else { relative + "/" + name }
+      let src = join_path(src_dir, name)
+      let dst = join_path(dst_dir, name)
       if @fs.kind(src) == Directory {
-        sync(key + "/")
+        sync(key)
       } else {
         let bytes = @fs.read_binary(src)
         current[key] = Json(content_digest(bytes))
@@ -193,6 +266,9 @@ async fn sync_cache_tree(
           invalidate_native.val = true
         }
         if !@fs.exists(dst) || @fs.read_binary(dst) != bytes {
+          if parent_dir(dst) is Some(parent) {
+            mkdirp(parent)
+          }
           write_file(dst, bytes)
         }
         if !windows() && @fs.can_execute(src) {
@@ -202,12 +278,14 @@ async fn sync_cache_tree(
     }
   }
   sync("")
-  if invalidate_native.val && @fs.exists(destination + "/_build") {
-    @fs.remove(destination + "/_build", recursive=true)
+  let build_dir = join_path(destination, "_build")
+  if invalidate_native.val && @fs.exists(build_dir) {
+    @fs.remove(build_dir, recursive=true)
   }
   for key, _ in previous {
-    if !current.contains(key) && @fs.exists(destination + "/" + key) {
-      @fs.remove(destination + "/" + key)
+    let obsolete = join_path(destination, key)
+    if !current.contains(key) && @fs.exists(obsolete) {
+      @fs.remove(obsolete)
     }
   }
   write_json(metadata, Json(current))
@@ -220,17 +298,31 @@ async fn cache_identity(
   target : String,
   mode : String,
 ) -> Json {
+  let conf = config(dir)
+  let runtime_source = if conf.runtime != "package" {
+    "vendored"
+  } else if @fs.exists(
+      join_path(dir, ".mooncakes/unmbt/napi-mbt/runtime/moon.pkg"),
+    ) {
+    "mooncakes"
+  } else if find_workspace_module(dir, "unmbt/napi-mbt") is Some(_) {
+    "workspace"
+  } else {
+    "embedded"
+  }
   {
     "schema": 1,
     "target": Json(target),
     "mode": Json(mode),
     "toolchain": toolchain.report,
-    "config": read_object(dir + "/napi-mbt.json"),
+    "config": read_object(join_path(dir, "napi-mbt.json")),
     "runtime": Json(@assets.runtime_version()),
+    "packageRuntimeSource": Json(runtime_source),
     "hostInputs": toolchain_signature(
       dir,
-      config(dir).builder,
+      conf.builder,
       toolchain.report,
+      source_dir=conf.source_dir,
     ),
     "adapter": Json(
       content_digest(@utf8.encode(@assets.files()["async/manifest.json"])),
@@ -240,38 +332,51 @@ async fn cache_identity(
 
 ///|
 async fn cache_fallback(dir : String) -> String? {
-  if @fs.exists(dir + "/napi-mbt.json") {
+  let dir = normalize_path(dir)
+  let mut source_dir = "."
+  if @fs.exists(join_path(dir, "napi-mbt.json")) {
     let conf = config(dir) catch { _ => return None }
+    source_dir = conf.source_dir
     if conf.runtime == "package" &&
-      !@fs.exists(dir + "/.mooncakes/unmbt/napi-mbt/runtime") {
+      !@fs.exists(join_path(dir, ".mooncakes/unmbt/napi-mbt/runtime/moon.pkg")) &&
+      find_workspace_module(dir, "unmbt/napi-mbt") is Some(_) {
       return Some("external workspace runtime dependency")
     }
   }
   for name in ["dev_build.mbt", "dev-build.mbt"] {
-    if @fs.exists(dir + "/" + name) {
+    if @fs.exists(join_path(dir, name)) {
       return Some(
         "custom build hook " + name + " may read inputs outside the project",
       )
     }
   }
-  let pkg = read_text(dir + "/moon.pkg")
-  if pkg.contains("${") ||
-    pkg.contains("../") ||
-    pkg.contains("pre-build") ||
-    pkg.contains("pre_build") {
-    return Some(
-      "custom build variables, hooks or parent-directory inputs cannot be tracked reliably",
-    )
+  let pkg_path = join_path(source_path(dir, source_dir), "moon.pkg")
+  if @fs.exists(pkg_path) {
+    let pkg = read_text(pkg_path)
+    if pkg.contains("${") ||
+      pkg.contains("../") ||
+      pkg.contains("pre-build") ||
+      pkg.contains("pre_build") {
+      return Some(
+        "custom build variables, hooks or parent-directory inputs cannot be tracked reliably",
+      )
+    }
+    // Relative project includes and standard system libraries use the tracked
+    // source tree/toolchain. Explicit external include/library paths are opaque.
+    if pkg.contains("-I/") ||
+      pkg.contains("-L/") ||
+      pkg.contains(":/") ||
+      pkg.contains(":\\") {
+      return Some("external native include/library path")
+    }
   }
-  // Relative project includes and standard system libraries use the tracked
-  // source tree/toolchain. Explicit external include/library paths are opaque.
-  if pkg.contains("-I/") ||
-    pkg.contains("-L/") ||
-    pkg.contains(":/") ||
-    pkg.contains(":\\") {
-    return Some("external native include/library path")
-  }
-  async fn dependencies(path : String, ancestors : Array[String]) -> String? {
+  async fn dependencies(
+    path : String,
+    ancestors : Array[String],
+    mooncakes_depth : Int32,
+    mooncakes_owner : String?,
+    mooncakes_module : String?,
+  ) -> String? {
     let canonical = @fs.realpath(path)
     if ancestors.contains(canonical) {
       fail("Cyclic build input: " + path)
@@ -279,15 +384,22 @@ async fn cache_fallback(dir : String) -> String? {
     let parents = ancestors.copy()
     parents.push(canonical)
     for name in @fs.readdir(path) {
-      if [
-          ".git", ".codegraph", ".napi-mbt", ".moonagent", ".repos", "_build", "target",
-          "node_modules", "artifacts", "dist", "npm",
-        ].contains(name) {
+      if ignored_build_directories.contains(name) {
         continue
       }
-      let child = path + "/" + name
-      if @fs.kind(child) == Directory {
-        if dependencies(child, parents) is Some(reason) {
+      let child = join_path(path, name)
+      let is_dir = @fs.kind(child) == Directory
+      if is_ignored_mooncakes_entry(
+          mooncakes_depth, mooncakes_module, name, is_dir,
+        ) {
+        continue
+      }
+      if is_dir {
+        let (next_depth, next_owner, next_module) = next_mooncakes_state(
+          mooncakes_depth, mooncakes_owner, mooncakes_module, name,
+        )
+        if dependencies(child, parents, next_depth, next_owner, next_module)
+          is Some(reason) {
           return Some(reason)
         }
       } else if name == "dev_build.mbt" || name == "dev-build.mbt" {
@@ -308,7 +420,7 @@ async fn cache_fallback(dir : String) -> String? {
     }
     None
   }
-  if dependencies(dir, []) is Some(reason) {
+  if dependencies(dir, [], 0, None, None) is Some(reason) {
     return Some(reason)
   }
   None

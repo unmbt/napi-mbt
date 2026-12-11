@@ -11,7 +11,7 @@ async fn checked(program : String, args : Array[String], timeout~ : Int = 300000
 ///|
 async fn main {
   let binary = @env.args().get(1).unwrap_or("_build/native/release/build/cmd/napi-mbt-cli/napi-mbt-cli.exe")
-  for fixture in ["loader", "collections", "owned-binary", "tsfn", "native-tasks", "workers", "js-promises", "streams", "combined", "build-cache", "cache-races", "class", "callback", "lifecycle", "async-adapter", "async-runtime", "async-exports", "docs-examples", "watch", "distribution", "minimum-fixtures", "p1-features", "p2-features"] {
+  for fixture in ["loader", "collections", "owned-binary", "tsfn", "native-tasks", "workers", "js-promises", "streams", "combined", "build-cache", "cache-races", "class", "callback", "lifecycle", "async-adapter", "async-runtime", "async-exports", "docs-examples", "watch", "distribution", "minimum-fixtures", "p1-features", "p2-features", "layout-optimization"] {
     let filename = if fixture == "minimum-fixtures" { "scripts/minimum-fixtures.mbtx" } else { "scripts/" + fixture + "-test.mbtx" }
     checked("moon", ["run", filename, binary], timeout=600000)
   }

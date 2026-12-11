@@ -28,9 +28,9 @@ async fn main {
   defer @fs.remove(temp, recursive=true)
   let dir = temp + "/fixture"
   checked(binary, ["init", dir, "--name", "async-fixture"])
-  @fs.write_text(dir + "/moon.mod", "name = \"test/async-runtime\"\npreferred_target = \"native\"\nimport { \"moonbitlang/async@0.22.10\" }\n")
-  @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg").replace_all(old="import {", new="import { \"moonbitlang/async\", \"moonbitlang/async/fs\", \"moonbitlang/async/socket\","))
-  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":8,\"features\":[\"async\"]}")
+  @fs.write_text(dir + "/moon.mod", "name = \"test/async-runtime\"\npreferred_target = \"native\"\nimport { \"unmbt/napi-mbt@0.4.0\", \"moonbitlang/async@0.22.10\" }\n")
+  @fs.write_text(dir + "/moon.pkg", "import { \"moonbitlang/async\", \"moonbitlang/async/fs\", \"moonbitlang/async/socket\" }\npkgtype(kind: \"foreign_library\")\n")
+  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":8,\"runtime\":\"package\",\"features\":[\"async\"]}")
   if !@fs.exists(".repos/moonbitlang/async/0.22.10") && !@fs.exists(".mooncakes/moonbitlang/async") {
     checked("moon", ["fetch", "moonbitlang/async@0.22.10"])
   }
@@ -94,8 +94,7 @@ async fn main {
   let asan = @env.args().contains("--asan")
   if asan {
     let flags = if @env.get_env_var("OS") == Some("Windows_NT") { "/fsanitize=address /Z7" } else { "-fsanitize=address -fno-omit-frame-pointer -g" }
-    let pkg = @fs.read_text(dir + "/moon.pkg").replace_all(old="\"cc-flags\": \"\"", new="\"cc-flags\": \"\{flags}\"").replace_all(old="\"stub-cc-flags\": \"\"", new="\"stub-cc-flags\": \"\{flags}\"")
-    @fs.write_text(dir + "/moon.pkg", pkg)
+    @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg") + "\noptions(link: { \"native\": { \"cc-flags\": \"\{flags}\", \"stub-cc-flags\": \"\{flags}\" } })\n")
     let dependency_pkg = dir + "/.mooncakes/moonbitlang/async/src/internal/event_loop/moon.pkg"
     @fs.write_text(dependency_pkg, @fs.read_text(dependency_pkg).replace_all(old="options(", new="options(link: { \"native\": { \"cc-flags\": \"\{flags}\", \"stub-cc-flags\": \"\{flags}\" } }, "))
   }

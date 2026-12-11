@@ -33,7 +33,8 @@ async fn verify_receipt(
   } else {
     []
   }
-  if input_snapshot(dir, excluded) != inputs {
+  let conf = config(dir)
+  if input_snapshot(dir, excluded, conf~) != inputs {
     fail("Build inputs changed; run build --release before prepublish")
   }
   if content_digest(
@@ -43,16 +44,26 @@ async fn verify_receipt(
     fail("Binary does not match its build receipt; rebuild before prepublish")
   }
   for name, digest in outputs {
-    if !generated_input_files.contains(name) {
+    if !is_generated_output_path(
+        name,
+        out_dir=conf.out_dir,
+        source_dir=conf.source_dir,
+      ) {
       fail("Invalid receipt output: " + name)
     }
-    if !@fs.exists(dir + "/" + name) ||
-      Json(content_digest(@fs.read_binary(dir + "/" + name))) != digest {
+    let full = join_path(dir, name)
+    if !@fs.exists(full) ||
+      Json(content_digest(@fs.read_binary(full))) != digest {
       fail("Generated output does not match its build receipt: " + name)
     }
   }
   if target == host_target() {
-    let toolchain = build_toolchain(dir, config(dir).builder, true)
+    let toolchain = build_toolchain(
+      dir,
+      conf.builder,
+      true,
+      source_dir=conf.source_dir,
+    )
     defer @async.protect_from_cancel(() => toolchain.close())
     if cache_identity(dir, toolchain, target, mode) != identity {
       fail(

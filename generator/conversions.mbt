@@ -379,7 +379,6 @@ fn conversions(
       AsyncIteratorType(inner) =>
         out.write_string(
           "  " +
-          rt +
           (if read { "get_" } else { "set_" }) +
           "NapiAsyncIterator(env, value, " +
           inner_callback_expr(inner) +
@@ -387,7 +386,7 @@ fn conversions(
         )
       JsPromiseType(inner) =>
         out.write_string(
-          "  \{rt}get_NapiJsPromise(env, value, " +
+          "  get_NapiJsPromise(env, value, " +
           inner_callback_expr(inner) +
           ")\n",
         )

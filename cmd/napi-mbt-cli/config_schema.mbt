@@ -70,6 +70,8 @@ fn config_schema() -> Json raise {
         "default": "auto",
       },
       "runtime": { "enum": ["vendored", "package"], "default": "vendored" },
+      "outDir": { "type": "string", "minLength": 1, "default": "." },
+      "sourceDir": { "type": "string", "minLength": 1, "default": "." },
       "targets": {
         "type": "array",
         "uniqueItems": true,

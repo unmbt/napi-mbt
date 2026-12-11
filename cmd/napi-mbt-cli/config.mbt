@@ -94,6 +94,8 @@ struct Config {
   napi_version : Int32
   builder : String
   runtime : String
+  out_dir : String
+  source_dir : String
   targets : Array[String]
   features : Array[String]
   cjs : Bool
@@ -103,6 +105,87 @@ struct Config {
   native_tasks : Array[(String, String)]
   worker_tasks : Array[String]
   worker_pool : Json
+}
+
+///|
+fn parse_relative_dir(
+  raw : String,
+  field : String,
+  allow_dist~ : Bool,
+) -> String raise {
+  let mut normalized = raw.replace_all(old="\\", new="/").trim().to_owned()
+  if normalized.is_empty() {
+    fail("\{field} must be a non-empty relative path")
+  }
+  if normalized.contains("\u0000") ||
+    normalized.contains("\n") ||
+    normalized.contains("\r") ||
+    normalized.contains(":") ||
+    normalized.has_prefix("/") {
+    fail("\{field} must be a relative path inside the project: \{raw}")
+  }
+  while normalized.has_prefix("./") {
+    normalized = normalized[2:].to_owned()
+  }
+  while normalized.length() > 1 && normalized.has_suffix("/") {
+    normalized = normalized[:normalized.length() - 1].to_owned()
+  }
+  if normalized.is_empty() || normalized == "." {
+    return "."
+  }
+  let segments = normalized.split("/").map(s => s.to_owned()).to_array()
+  let reserved = [
+    ".git", ".napi-mbt", "_build", ".mooncakes", "artifacts", "node_modules", "npm",
+  ]
+  for segment in segments {
+    if segment.is_empty() || segment == "." || segment == ".." {
+      fail("\{field} contains an invalid path segment: \{raw}")
+    }
+    if reserved.contains(segment) ||
+      (
+        ignored_build_directories.contains(segment) &&
+        !(allow_dist && segment == "dist")
+      ) {
+      fail("\{field} cannot use reserved directory: \{segment}")
+    }
+  }
+  segments.join("/")
+}
+
+///|
+fn out_prefix(out_dir : String) -> String {
+  if out_dir == "." {
+    ""
+  } else {
+    out_dir + "/"
+  }
+}
+
+///|
+fn out_dir_depth(out_dir : String) -> Int32 {
+  if out_dir == "." {
+    0
+  } else {
+    out_dir.split("/").to_array().length()
+  }
+}
+
+///|
+fn source_prefix(source_dir : String) -> String {
+  if source_dir == "." {
+    ""
+  } else {
+    source_dir + "/"
+  }
+}
+
+///|
+fn source_path(dir : String, source_dir : String) -> String {
+  if source_dir == "." {
+    normalize_path(dir)
+  } else {
+    join_path(dir, source_dir)
+  }
 }
 
 ///|
@@ -131,8 +214,9 @@ fn parse_config(value : Json) -> Config raise {
   let items = object(value)
   for key in items.keys() {
     if ![
-        "$schema", "napiVersion", "builder", "runtime", "targets", "features", "cjs",
-        "esm", "classes", "moduleExports", "nativeTasks", "workerTasks", "workerPool",
+        "$schema", "napiVersion", "builder", "runtime", "outDir", "sourceDir", "targets",
+        "features", "cjs", "esm", "classes", "moduleExports", "nativeTasks", "workerTasks",
+        "workerPool",
       ].contains(key) {
       fail("Unknown napi-mbt.json field: \{key}")
     }
@@ -157,6 +241,16 @@ fn parse_config(value : Json) -> Config raise {
   if !["vendored", "package"].contains(runtime) {
     fail("Unknown runtime mode: \{runtime}")
   }
+  let out_dir = parse_relative_dir(
+    str(items, "outDir", "."),
+    "outDir",
+    allow_dist=true,
+  )
+  let source_dir = parse_relative_dir(
+    str(items, "sourceDir", "."),
+    "sourceDir",
+    allow_dist=false,
+  )
   let targets = unique_strings(items, "targets")
   for target in targets {
     if !supported_targets.contains(target) {
@@ -194,6 +288,8 @@ fn parse_config(value : Json) -> Config raise {
     napi_version: version,
     builder,
     runtime,
+    out_dir,
+    source_dir,
     targets,
     features,
     cjs,

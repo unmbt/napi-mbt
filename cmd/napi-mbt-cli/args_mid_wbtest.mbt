@@ -13,4 +13,17 @@ test "normalize native command options and directory" {
   assert_eq(parse_cli(["prepublish", "pkg", "--target", "darwin-arm64"]), [
     "prepublish", "pkg", "--target", "darwin-arm64",
   ])
+  assert_eq(
+    parse_cli([
+      "init", "pkg", "--out-dir", "dist", "--source-dir", "src", "--with-release",
+      "--no-ci", "--cjs-only",
+    ]),
+    [
+      "init", "pkg", "--out-dir", "dist", "--source-dir", "src", "--with-release",
+      "--no-ci", "--cjs-only",
+    ],
+  )
+  assert_eq(parse_cli(["generate", "pkg", "--emit-glue"]), [
+    "generate", "pkg", "--emit-glue",
+  ])
 }

@@ -22,7 +22,7 @@ async fn main {
   let temp = @fs.tmpdir(prefix="napi-mbt-callback-")
   defer @fs.remove(temp, recursive=true)
   let dir = temp + "/fixture"
-  checked(binary, ["init", dir, "--name", "callback-fixture"])
+  checked(binary, ["init", dir, "--name", "callback-fixture", "--runtime", "vendored"])
   let source =
     #|///|
     #|let saved : Ref[Option[(Int) -> Int raise]] = Ref(None)
@@ -65,17 +65,24 @@ async fn main {
   let asan = @env.args().contains("--asan")
   if asan {
     let flags = if @env.get_env_var("OS") == Some("Windows_NT") { "/fsanitize=address /Z7" } else { "-fsanitize=address -fno-omit-frame-pointer -g" }
-    let pkg = @fs.read_text(dir + "/moon.pkg").replace_all(old="\"cc-flags\": \"\"", new="\"cc-flags\": \"\{flags}\"").replace_all(old="\"stub-cc-flags\": \"\"", new="\"stub-cc-flags\": \"\{flags}\"")
-    @fs.write_text(dir + "/moon.pkg", pkg)
+    @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg") + "\noptions(link: { \"native\": { \"cc-flags\": \"\{flags}\", \"stub-cc-flags\": \"\{flags}\" } })\n")
   }
   checked(binary, ["build", dir, "--release"])
+  checked(binary, ["generate", dir, "--emit-glue"])
   checked("moon", ["check", "--target", "native", "--warn-list", "+73", "--deny-warn"], cwd=dir)
   let target = @fs.readdir(dir + "/artifacts")[0]
   let snapshots = root + "/tests/callback-snapshots"
   let update = @env.args().contains("--update")
   if update && !@fs.exists(snapshots) { @fs.mkdir(snapshots, recursive=true) }
-  for name in ["napi_exports.mbt", "napi_glue.c", "index.d.cts", "index.d.mts", "napi_manifest.json"] {
-    let text = @fs.read_text(dir + "/" + name).replace_all(old="\r\n", new="\n")
+  let snap_files = [
+    ("napi_exports.mbt", ".napi-mbt/generated/napi_exports.mbt"),
+    ("napi_glue.c", ".napi-mbt/generated/napi_glue.c"),
+    ("index.d.cts", "index.d.cts"),
+    ("index.d.mts", "index.d.mts"),
+    ("napi_manifest.json", ".napi-mbt/manifest.json"),
+  ]
+  for (name, rel_path) in snap_files {
+    let text = @fs.read_text(dir + "/" + rel_path).replace_all(old="\r\n", new="\n")
     if update { @fs.write_text(snapshots + "/" + name + ".snap", text) }
     assert_eq(text, @fs.read_text(snapshots + "/" + name + ".snap").replace_all(old="\r\n", new="\n"), msg=name)
   }

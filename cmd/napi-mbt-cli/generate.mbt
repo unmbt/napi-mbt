@@ -2,8 +2,9 @@
 struct Generated {
   config : Config
   source : @generator.ParsedSource
-  outputs : Array[(String, String)]
+  user_outputs : Array[(String, String)]
   removals : Array[String]
+  runtime_alias : String
 }
 
 ///|
@@ -11,15 +12,31 @@ async fn generate(
   dir : String,
   check : Bool,
   check_package~ : Bool = true,
+  emit_glue~ : Bool = false,
+  for_build~ : Bool = false,
 ) -> Generated {
+  let dir = normalize_path(dir)
   let conf = config(dir)
+  let pkg_dir = source_path(dir, conf.source_dir)
   if conf.runtime == "vendored" {
-    let runtime = read_text(dir + "/napi_runtime_version.mbt")
+    let runtime = read_text(join_path(pkg_dir, "napi_runtime_version.mbt"))
     guard runtime.find("=") is Some(equal) &&
       @json.parse(runtime[equal + 1:].trim().to_owned()) ==
       Json(@assets.runtime_version()) else {
       fail("Runtime template version does not match this generator")
     }
+  }
+  let runtime_alias = if conf.runtime == "package" {
+    let pkg_file = join_path(pkg_dir, "moon.pkg")
+    if @fs.exists(pkg_file) {
+      find_package_import_alias(read_text(pkg_file), "unmbt/napi-mbt/runtime").unwrap_or(
+        "napi",
+      )
+    } else {
+      "napi"
+    }
+  } else {
+    ""
   }
   let excluded = [
     "napi_exports.mbt", "_napi_bindings.mbt", "napi_bindings.mbt", "napi_features.mbt",
@@ -32,14 +49,14 @@ async fn generate(
   let features = conf.features.copy()
   let seen : Map[String, String] = Map([])
   let sources = []
-  for file in @fs.readdir(dir, sort=true) {
+  for file in @fs.readdir(pkg_dir, sort=true) {
     if !file.has_suffix(".mbt") ||
       file.has_suffix("_test.mbt") ||
       file.has_suffix("_wbtest.mbt") ||
       excluded.contains(file) {
       continue
     }
-    sources.push((file, read_text(dir + "/" + file)))
+    sources.push((file, read_text(join_path(pkg_dir, file))))
   }
   if !conf.native_tasks.is_empty() {
     sources.push(
@@ -53,6 +70,7 @@ async fn generate(
     sources,
     classes=conf.classes,
     module_exports=conf.module_exports,
+    runtime_alias=if conf.runtime == "package" { runtime_alias } else { "napi" },
   )
   let exports = source.exports
   for feature in source.features {
@@ -79,8 +97,8 @@ async fn generate(
     }
   }
   exports.sort_by((a, b) => lexical_compare(a.export_name, b.export_name))
-  let pkg = read_object(dir + "/package.json")
-  let outputs = @generator.render(
+  let pkg = read_object(join_path(dir, "package.json"))
+  let rendered = @generator.render(
     source,
     str(pkg, "name", "napi-mbt-package"),
     conf.napi_version,
@@ -88,16 +106,36 @@ async fn generate(
     cjs=conf.cjs,
     esm=conf.esm,
     worker_tasks=conf.worker_tasks,
-    runtime_prefix=if conf.runtime == "package" { "@napi." } else { "" },
+    runtime_prefix=if conf.runtime == "package" {
+      "@" + runtime_alias + "."
+    } else {
+      ""
+    },
+    out_dir_depth=out_dir_depth(conf.out_dir),
   )
-  outputs.append(worker_outputs(source, conf))
-  if !conf.native_tasks.is_empty() {
-    for i, (name, source) in outputs {
-      if name == "napi_glue.c" {
-        outputs[i] = (name, source + native_task_glue(conf.native_tasks))
+  let out_pref = out_prefix(conf.out_dir)
+  let src_pref = source_prefix(conf.source_dir)
+  let glue_outputs : Array[(String, String)] = []
+  let user_outputs : Array[(String, String)] = []
+  for (name, content) in rendered {
+    if name == "napi_exports.mbt" {
+      glue_outputs.push((name, content))
+    } else if name == "napi_glue.c" {
+      let full = if !conf.native_tasks.is_empty() {
+        content + native_task_glue(conf.native_tasks)
+      } else {
+        content
       }
+      glue_outputs.push((name, full))
+    } else {
+      user_outputs.push((out_pref + name, content))
     }
-    outputs.push(
+  }
+  for (name, content) in worker_outputs(source, conf) {
+    user_outputs.push((out_pref + name, content))
+  }
+  if !conf.native_tasks.is_empty() {
+    glue_outputs.push(
       ("napi_native_exports.mbt", native_task_source(conf.native_tasks)),
     )
   }
@@ -117,25 +155,68 @@ async fn generate(
     "workerTasks": conf.worker_tasks,
     "workerPool": conf.worker_pool,
   }
-  outputs.push(("napi_manifest.json", manifest.stringify(indent=2) + "\n"))
-  outputs.push(
-    ("napi-mbt.schema.json", config_schema().stringify(indent=2) + "\n"),
+  let manifest_text = manifest.stringify(indent=2) + "\n"
+  user_outputs.push((".napi-mbt/manifest.json", manifest_text))
+  user_outputs.push(
+    (".napi-mbt/schema.json", config_schema().stringify(indent=2) + "\n"),
   )
-  outputs.push(
-    ("package.json", package_metadata(pkg, conf).stringify(indent=2) + "\n"),
+  let root_manifest_path = join_path(dir, "napi_manifest.json")
+  let keep_prepublished_manifest = check &&
+    @fs.exists(root_manifest_path) &&
+    @fs.kind(root_manifest_path, follow_symlink=false) == Regular &&
+    (try read_text(root_manifest_path) == manifest_text catch {
+      _ => false
+    })
+  user_outputs.push(
+    (
+      "package.json",
+      package_metadata(pkg, conf, include_manifest=keep_prepublished_manifest).stringify(
+        indent=2,
+      ) +
+      "\n",
+    ),
   )
-  let removals = []
-  if conf.worker_tasks.is_empty() {
-    removals.append(["napi_workers.cjs", "napi_worker_entry.cjs"])
+  let outputs = user_outputs.copy()
+  if for_build {
+    for (name, content) in glue_outputs {
+      outputs.push((src_pref + name, content))
+    }
+  } else if emit_glue {
+    for (name, content) in glue_outputs {
+      outputs.push((".napi-mbt/generated/" + name, content))
+    }
   }
-  if conf.native_tasks.is_empty() {
-    removals.append(["napi_native_exports.mbt", "napi_native_tasks.mbt"])
+  let removals = []
+  if !check && !for_build {
+    removals.push("napi_manifest.json")
+  }
+  if conf.worker_tasks.is_empty() {
+    removals.append([
+      out_pref + "napi_workers.cjs",
+      out_pref + "napi_worker_entry.cjs",
+    ])
+  }
+  if for_build && conf.native_tasks.is_empty() {
+    removals.append([
+      src_pref + "napi_native_exports.mbt",
+      src_pref + "napi_native_tasks.mbt",
+    ])
+  }
+  if emit_glue && conf.native_tasks.is_empty() {
+    removals.push(".napi-mbt/generated/napi_native_exports.mbt")
   }
   if !conf.cjs {
-    removals.append(["index.cjs", "index.d.cts"])
-  }
-  if !conf.esm {
-    removals.append(["index.mjs", "index.d.mts"])
+    removals.append([
+      out_pref + "index.d.ts",
+      out_pref + "index.cjs",
+      out_pref + "index.d.cts",
+    ])
+  } else if !conf.esm {
+    removals.append([
+      out_pref + "index.d.ts",
+      out_pref + "index.mjs",
+      out_pref + "index.d.mts",
+    ])
   }
   install_outputs(
     dir,
@@ -147,8 +228,8 @@ async fn generate(
     check,
     removals~,
   )
-  if !check {
+  if !check && !for_build {
     println("Generated \{exports.length()} N-API export(s).")
   }
-  { config: conf, source, outputs, removals, }
+  { config: conf, source, user_outputs, removals, runtime_alias, }
 }

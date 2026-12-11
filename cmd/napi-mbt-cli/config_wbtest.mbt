@@ -135,11 +135,12 @@ test "metadata preserves custom fields subpaths engines and files" {
     updated
     is {
       "custom": true,
+      "types": "index.d.mts",
       "engines": { "npm": ">=10", .. },
       "exports": {
         "./custom": "./custom.txt",
         ".": {
-          "import": { "types": "./index.d.mts", .. },
+          "import": { "types": "./index.d.mts", "default": "./index.mjs", .. },
           "require"? : None,
           ..
         },
@@ -152,6 +153,99 @@ test "metadata preserves custom fields subpaths engines and files" {
   assert_true(
     files.contains("custom.txt") &&
     files.contains("index.d.mts") &&
-    !files.contains("index.cjs"),
+    files.contains("index.mjs") &&
+    !files.contains("index.d.ts") &&
+    !files.contains("index.cjs") &&
+    !files.contains("napi_manifest.json"),
   )
+  let dist_pkg = package_metadata(
+    object({ "name": "test" }),
+    parse_config({ "outDir": "dist" }),
+    include_manifest=true,
+  )
+  assert_true(
+    dist_pkg
+    is {
+      "main": "dist/index.cjs",
+      "module": "dist/index.mjs",
+      "types": "dist/index.d.ts",
+      "exports": {
+        ".": {
+          "require": {
+            "types": "./dist/index.d.cts",
+            "default": "./dist/index.cjs",
+            ..
+          },
+          "import": {
+            "types": "./dist/index.d.mts",
+            "default": "./dist/index.mjs",
+            ..
+          },
+          "default": "./dist/index.cjs",
+          ..
+        },
+        ..
+      },
+      ..
+    },
+  )
+  let dist_files = strings(object(dist_pkg), "files")
+  assert_true(
+    dist_files.contains("dist/index.cjs") &&
+    dist_files.contains("dist/index.mjs") &&
+    dist_files.contains("dist/index.d.ts") &&
+    dist_files.contains("dist/index.d.cts") &&
+    dist_files.contains("dist/index.d.mts") &&
+    dist_files.contains("napi_manifest.json"),
+  )
+  // Switching outDir from dist back to root removes stale dist/* entries.
+  let switched = package_metadata(object(dist_pkg), parse_config({}))
+  let switched_files = strings(object(switched), "files")
+  assert_true(
+    switched_files.contains("index.cjs") &&
+    !switched_files.contains("dist/index.cjs") &&
+    !switched_files.contains("dist/index.mjs") &&
+    !switched_files.contains("dist/index.d.ts"),
+  )
+}
+
+///|
+test "outDir and sourceDir validation rejects unsafe paths" {
+  for
+    value in (
+      [
+        { "outDir": "" },
+        { "outDir": "../escape" },
+        { "outDir": "/abs" },
+        { "outDir": "C:/abs" },
+        { "outDir": ".napi-mbt" },
+        { "outDir": "artifacts/sub" },
+        { "outDir": "licenses" },
+        { "outDir": ".github" },
+        { "outDir": "docs" },
+        { "outDir": "out/.git" },
+        { "outDir": "out/licenses" },
+        { "outDir": "dist/docs" },
+        { "outDir": "a//b" },
+        { "sourceDir": "" },
+        { "sourceDir": "../escape" },
+        { "sourceDir": "dist" },
+        { "sourceDir": "src/dist" },
+        { "sourceDir": "src/packages" },
+        { "sourceDir": "src/.git" },
+        { "sourceDir": ".mooncakes/foo" },
+      ] : Array[Json]) {
+    try parse_config(value) catch {
+      _ => ()
+    } noraise {
+      _ => fail("Expected rejected path config: " + value.stringify())
+    }
+  }
+  assert_eq(parse_config({ "outDir": "./dist/" }).out_dir, "dist")
+  assert_eq(parse_config({ "outDir": "dist/js" }).out_dir, "dist/js")
+  assert_eq(parse_config({ "sourceDir": "./src/" }).source_dir, "src")
+  assert_eq(parse_config({}).out_dir, ".")
+  assert_eq(parse_config({}).source_dir, ".")
+  assert_eq(parent_dir("C:/addon"), None)
+  assert_eq(parent_dir("C:/addon/sub"), Some("C:/addon"))
 }

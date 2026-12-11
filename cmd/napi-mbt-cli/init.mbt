@@ -3,65 +3,99 @@ async fn initialize(
   directory : String,
   requested_name : String?,
   force : Bool,
-  runtime~ : String = "vendored",
+  runtime~ : String = "package",
+  out_dir~ : String = ".",
+  source_dir~ : String = ".",
+  with_release~ : Bool = false,
+  no_ci~ : Bool = false,
+  cjs~ : Bool = true,
+  esm~ : Bool = true,
 ) -> Unit {
   if !["vendored", "package"].contains(runtime) {
     fail("Unknown runtime mode: \{runtime}")
   }
+  if !cjs && !esm {
+    fail("At least one of cjs and esm must be enabled")
+  }
+  let out_dir = parse_relative_dir(out_dir, "outDir", allow_dist=true)
+  let source_dir = parse_relative_dir(source_dir, "sourceDir", allow_dist=false)
+  let out_pref = out_prefix(out_dir)
+  let src_pref = source_prefix(source_dir)
   mkdirp(directory, recursive=true)
-  let dir = @fs.realpath(directory)
-  let components = dir.replace_all(old="\\", new="/").split("/").to_array()
+  let dir = normalize_path(@fs.realpath(directory))
+  let components = dir.split("/").to_array()
   let name = requested_name.unwrap_or(
     components[components.length() - 1].to_owned(),
   )
   if name.is_empty() || name.contains("\n") || name.contains("\r") {
     fail("Invalid package name")
   }
-  let pkg_json : Json = {
-    "name": name,
+  let test_scripts = []
+  if cjs {
+    test_scripts.push("node test/smoke.cjs")
+  }
+  if esm {
+    test_scripts.push("node test/smoke.mjs")
+  }
+  let primary_types = if cjs && esm {
+    "index.d.ts"
+  } else if cjs {
+    "index.d.cts"
+  } else {
+    "index.d.mts"
+  }
+  let pkg_json : Map[String, Json] = {
+    "name": Json(name),
     "version": "0.1.0",
-    "main": "index.cjs",
-    "module": "index.mjs",
-    "types": "index.d.ts",
-    "exports": {
-      ".": {
-        "types": "./index.d.ts",
-        "require": "./index.cjs",
-        "import": "./index.mjs",
-        "default": "./index.cjs",
-      },
-    },
-    "scripts": { "test": "node test/smoke.cjs && node test/smoke.mjs" },
+    "main": Json(out_pref + (if cjs { "index.cjs" } else { "index.mjs" })),
+    "types": Json(out_pref + primary_types),
+    "scripts": { "test": Json(test_scripts.join(" && ")) },
     "engines": { "pnpm": ">=10" },
+  }
+  if esm {
+    pkg_json["module"] = Json(out_pref + "index.mjs")
   }
   let files : Map[String, String] = Map([])
   if runtime == "vendored" {
-    for name, text in @assets.files() {
-      if name.has_prefix("template/") {
-        files[name[9:].to_owned()] = text
+    for asset_name, text in @assets.files() {
+      if asset_name.has_prefix("template/") {
+        files[src_pref + asset_name[9:].to_owned()] = text
       }
     }
   }
-  files["package.json"] = pkg_json.stringify(indent=2) + "\n"
+  files["package.json"] = Json(pkg_json).stringify(indent=2) + "\n"
   let config_fields : Map[String, Json] = {
-    "$schema": "./napi-mbt.schema.json",
+    "$schema": "./.napi-mbt/schema.json",
     "napiVersion": 4,
     "builder": "auto",
     "targets": [
       "win32-x64-msvc", "darwin-arm64", "linux-x64-gnu", "linux-arm64-gnu",
     ],
     "features": [],
-    "cjs": true,
-    "esm": true,
+    "cjs": Json(cjs),
+    "esm": Json(esm),
   }
   if runtime == "package" {
     config_fields["runtime"] = Json(runtime)
   }
+  if out_dir != "." {
+    config_fields["outDir"] = Json(out_dir)
+  }
+  if source_dir != "." {
+    config_fields["sourceDir"] = Json(source_dir)
+  }
   files["napi-mbt.json"] = Json(config_fields).stringify(indent=2) + "\n"
-  files["bump.config.json"] = (
-      { "execute": "napi-mbt-cli build --release && pnpm test", "all": true } :
-      Json).stringify(indent=2) +
-    "\n"
+  if with_release {
+    files["bump.config.json"] = (
+        { "execute": "napi-mbt-cli build --release && pnpm test", "all": true } :
+        Json).stringify(indent=2) +
+      "\n"
+  }
+  let mod_source = if source_dir != "." {
+    "\nsource = " + Json(source_dir).stringify() + "\n"
+  } else {
+    ""
+  }
   let mod_imports = if runtime == "package" {
     "\nimport {\n  \"unmbt/napi-mbt@\{VERSION}\",\n}\n"
   } else {
@@ -69,29 +103,12 @@ async fn initialize(
   }
   files["moon.mod"] = "name = " +
     Json(name.replace_all(old="@", new="")).stringify() +
-    "\n\nversion = \"0.1.0\"\n\npreferred_target = \"native\"\n\nsupported_targets = \"native\"\n" +
+    "\n\nversion = \"0.1.0\"\n" +
+    mod_source +
+    "\npreferred_target = \"native\"\n\nsupported_targets = \"native\"\n" +
     mod_imports
   let moon_package = if runtime == "package" {
-    (
-      #|import {
-      #|  "moonbitlang/core/encoding/utf8",
-      #|  "unmbt/napi-mbt/runtime" @napi,
-      #|}
-      #|
-      #|pkgtype(kind: "foreign_library")
-      #|
-      #|options(
-      #|  "native-stub": [ "napi_glue.c" ],
-      #|  link: {
-      #|    "native": {
-      #|      "cc-flags": "",
-      #|      "stub-cc-flags": "",
-      #|      "cc-link-flags": "",
-      #|    },
-      #|  },
-      #|)
-      #|
-    )
+    "pkgtype(kind: \"foreign_library\")\n"
   } else {
     (
       #|import {
@@ -100,20 +117,9 @@ async fn initialize(
       #|
       #|pkgtype(kind: "foreign_library")
       #|
-      #|options(
-      #|  "native-stub": [ "stub.c", "napi_glue.c" ],
-      #|  link: {
-      #|    "native": {
-      #|      "cc-flags": "",
-      #|      "stub-cc-flags": "",
-      #|      "cc-link-flags": "",
-      #|    },
-      #|  },
-      #|)
-      #|
     )
   }
-  files["moon.pkg"] = moon_package
+  files[src_pref + "moon.pkg"] = moon_package
   let lib_mbt =
     #|///|
     #|#export_name("mbt_add")
@@ -121,57 +127,74 @@ async fn initialize(
     #|  a + b
     #|}
     #|
-  files["lib.mbt"] = lib_mbt
+  files[src_pref + "lib.mbt"] = lib_mbt
   files[".gitignore"] = "_build/\n.mooncakes/\n.napi-mbt/\nartifacts/\nnode_modules/\n"
-  files["test/smoke.cjs"] = "const assert = require('assert');\nconst addon = require('../index.cjs');\nassert.strictEqual(addon.mbt_add(2, 3), 5);\nconsole.log('napi-mbt template smoke test passed');\n"
-  files["test/smoke.mjs"] = "import assert from 'assert';\nimport addon, { mbt_add } from '../index.mjs';\nassert.strictEqual(mbt_add(2, 3), 5);\nassert.strictEqual(addon.mbt_add, mbt_add);\n"
-  let workflow =
-    #|name: build
-    #|on: [push, pull_request]
-    #|jobs:
-    #|  build:
-    #|    strategy:
-    #|      matrix:
-    #|        os: [ubuntu-24.04, macos-15, windows-2025]
-    #|        node: ['22', '24', '26']
-    #|    runs-on: ${{ matrix.os }}
-    #|    steps:
-    #|      - uses: actions/checkout@v4
-    #|      - uses: hustcer/setup-moonbit@v1
-    #|        with:
-    #|          version: '1.0.0-rc1+3c0520448'
-    #|          core-version: '1.0.0-rc1+3c0520448'
-    #|      - run: moon install unmbt/napi-mbt/cmd/napi-mbt-cli
-    #|      - name: Add Moon binaries to PATH (Unix)
-    #|        if: runner.os != 'Windows'
-    #|        shell: bash
-    #|        run: echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
-    #|      - name: Add Moon binaries to PATH (Windows)
-    #|        if: runner.os == 'Windows'
-    #|        shell: pwsh
-    #|        run: echo "$env:USERPROFILE\.moon\bin" >> $env:GITHUB_PATH
-    #|      - run: napi-mbt-cli build --release
-    #|      - uses: actions/setup-node@v4
-    #|        with: { node-version: '${{ matrix.node }}' }
-    #|      - uses: pnpm/action-setup@v4
-    #|        with: { version: '>=10' }
-    #|      - run: pnpm install --ignore-scripts
-    #|      - run: pnpm test
-    #|
-  files[".github/workflows/build.yml"] = workflow
+  if cjs {
+    let cjs_spec = Json("../" + out_pref + "index.cjs").stringify()
+    files["test/smoke.cjs"] = "const assert = require('assert');\nconst addon = require(\{cjs_spec});\nassert.strictEqual(addon.mbt_add(2, 3), 5);\nconsole.log('napi-mbt template smoke test passed');\n"
+  }
+  if esm {
+    let esm_spec = Json("../" + out_pref + "index.mjs").stringify()
+    files["test/smoke.mjs"] = "import assert from 'assert';\nimport addon, { mbt_add } from \{esm_spec};\nassert.strictEqual(mbt_add(2, 3), 5);\nassert.strictEqual(addon.mbt_add, mbt_add);\n"
+  }
+  if !no_ci {
+    let workflow =
+      #|name: build
+      #|on: [push, pull_request]
+      #|jobs:
+      #|  build:
+      #|    strategy:
+      #|      matrix:
+      #|        os: [ubuntu-24.04, macos-15, windows-2025]
+      #|        node: ['22', '24', '26']
+      #|    runs-on: ${{ matrix.os }}
+      #|    steps:
+      #|      - uses: actions/checkout@v4
+      #|      - uses: hustcer/setup-moonbit@v1
+      #|        with:
+      #|          version: '1.0.0-rc1+3c0520448'
+      #|          core-version: '1.0.0-rc1+3c0520448'
+      #|      - run: moon install unmbt/napi-mbt/cmd/napi-mbt-cli
+      #|      - name: Add Moon binaries to PATH (Unix)
+      #|        if: runner.os != 'Windows'
+      #|        shell: bash
+      #|        run: echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+      #|      - name: Add Moon binaries to PATH (Windows)
+      #|        if: runner.os == 'Windows'
+      #|        shell: pwsh
+      #|        run: echo "$env:USERPROFILE\.moon\bin" >> $env:GITHUB_PATH
+      #|      - run: napi-mbt-cli build --release
+      #|      - uses: actions/setup-node@v4
+      #|        with: { node-version: '${{ matrix.node }}' }
+      #|      - uses: pnpm/action-setup@v4
+      #|        with: { version: '>=10' }
+      #|      - run: pnpm install --ignore-scripts
+      #|      - run: pnpm test
+      #|
+    files[".github/workflows/build.yml"] = workflow
+  }
   if !force {
     let names = files.keys().to_array()
-    names.append([
-      "napi_exports.mbt", "napi_glue.c", "napi_manifest.json", "index.d.ts", "index.cjs",
-      "index.mjs",
-    ])
+    names.append([".napi-mbt/manifest.json", ".napi-mbt/schema.json"])
+    if cjs && esm {
+      names.push(out_pref + "index.d.ts")
+    }
+    if cjs {
+      names.append([out_pref + "index.cjs", out_pref + "index.d.cts"])
+    }
+    if esm {
+      names.append([out_pref + "index.mjs", out_pref + "index.d.mts"])
+    }
     for name in names {
-      if @fs.exists(dir + "/" + name) {
+      if @fs.exists(join_path(dir, name)) {
         fail("Refusing to overwrite \{name}; use --force")
       }
       let parts = name.split("/").to_array()
       for count in 1..<parts.length() {
-        let parent = dir + "/" + parts[:count].map(p => p.to_owned()).join("/")
+        let parent = join_path(
+          dir,
+          parts[:count].map(p => p.to_owned()).join("/"),
+        )
         if @fs.exists(parent) && @fs.kind(parent) != Directory {
           fail("Not a directory: \{parent}")
         }
@@ -179,13 +202,9 @@ async fn initialize(
     }
   }
   for name, text in files {
-    let path = dir + "/" + name
-    if name.find("/") is Some(_) {
-      let parts = path.split("/").to_array()
-      mkdirp(
-        parts[:parts.length() - 1].map(p => p.to_owned()).join("/"),
-        recursive=true,
-      )
+    let path = join_path(dir, name)
+    if parent_dir(path) is Some(parent) {
+      mkdirp(parent, recursive=true)
     }
     write_text_file(path, text)
   }

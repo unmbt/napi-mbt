@@ -1,0 +1,5 @@
+import {
+  "unmbt/napi-mbt/runtime" @napi,
+}
+
+pkgtype(kind: "foreign_library")

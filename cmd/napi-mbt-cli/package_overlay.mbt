@@ -431,6 +431,43 @@ fn runtime_package_overlay(
 }
 
 ///|
+fn find_package_import_alias(source : String, path : String) -> String? raise {
+  let tokens = package_tokens(source)
+  for i, token in tokens {
+    if !token.quoted &&
+      token.value == "import" &&
+      tokens.get(i + 1).map(t => t.value) == Some("{") {
+      let end = package_close(tokens, i + 1)
+      if tokens.get(end + 1).map(t => t.value) == Some("for") {
+        continue
+      }
+      for j in (i + 2)..<end {
+        if tokens[j].quoted && tokens[j].value == path {
+          if tokens.get(j + 1).map(t => t.value) == Some("@") && j + 2 < end {
+            return Some(tokens[j + 2].value)
+          }
+          let parts = path.split("/").to_array()
+          return Some(parts[parts.length() - 1].to_owned())
+        }
+      }
+    }
+  }
+  None
+}
+
+///|
+fn ensure_package_import(
+  source : String,
+  path : String,
+  preferred_alias : String,
+) -> (String, String) raise {
+  if find_package_import_alias(source, path) is Some(existing) {
+    return (source, existing)
+  }
+  (append_package_import(source, path, preferred_alias), preferred_alias)
+}
+
+///|
 fn build_package_overlay(
   text : String,
   exports : Array[String],

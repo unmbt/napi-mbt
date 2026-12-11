@@ -19,15 +19,15 @@ async fn main {
   defer @fs.remove(temp, recursive=true)
   let dir = temp + "/project"
   checked(binary, ["init", dir])
-  @fs.write_text(dir + "/moon.mod", "name = \"test/streams\"\npreferred_target = \"native\"\nimport { \"moonbitlang/async@0.22.10\" }\n")
-  @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg").replace_all(old="import {", new="import { \"moonbitlang/async\","))
+  @fs.write_text(dir + "/moon.mod", "name = \"test/streams\"\npreferred_target = \"native\"\nimport { \"unmbt/napi-mbt@0.4.0\", \"moonbitlang/async@0.22.10\" }\n")
+  @fs.write_text(dir + "/moon.pkg", "import { \"moonbitlang/async\", \"unmbt/napi-mbt/runtime\" @napi }\npkgtype(kind: \"foreign_library\")\n")
   checked("moon", ["check", "--target", "native"], cwd=dir)
-  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":8}")
-  @fs.write_binary(dir + "/lib.mbt", @fs.read_binary("scripts/fixtures/streams.mbt.txt"))
+  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":8,\"runtime\":\"package\"}")
+  @fs.write_text(dir + "/lib.mbt", "using @napi { type NapiUint8Array }\n" + @fs.read_text("scripts/fixtures/streams.mbt.txt"))
   let asan = @env.args().contains("--asan")
   if asan {
     let flags = if @env.get_env_var("OS") == Some("Windows_NT") { "/fsanitize=address /Z7" } else { "-fsanitize=address -fno-omit-frame-pointer -g" }
-    @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg").replace_all(old="\"cc-flags\": \"\"", new="\"cc-flags\": \"" + flags + "\"").replace_all(old="\"stub-cc-flags\": \"\"", new="\"stub-cc-flags\": \"" + flags + "\""))
+    @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg") + "\noptions(link: { \"native\": { \"cc-flags\": \"" + flags + "\", \"stub-cc-flags\": \"" + flags + "\" } })\n")
   }
   checked(binary, ["build", dir, "--release"])
   let target = @fs.readdir(dir + "/artifacts")[0]

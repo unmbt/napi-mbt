@@ -118,6 +118,17 @@ async fn prepublish(dir : String, target_override : String?) -> Unit {
     optional[child_name] = Json(version)
   }
   pkg["optionalDependencies"] = Json(optional)
-  write_json(dir + "/package.json", package_metadata(pkg, conf))
+  let manifest_src = join_path(dir, ".napi-mbt/manifest.json")
+  let include_manifest = @fs.exists(manifest_src)
+  if include_manifest {
+    write_file(
+      join_path(dir, "napi_manifest.json"),
+      @fs.read_binary(manifest_src),
+    )
+  }
+  write_json(
+    join_path(dir, "package.json"),
+    package_metadata(pkg, conf, include_manifest~),
+  )
   println("[napi-mbt] prepared \{targets.length()} platform package(s)")
 }

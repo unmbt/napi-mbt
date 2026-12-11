@@ -28,6 +28,7 @@ fn definition(
   node : @syntax.Node,
   filename : String,
   classes : Array[ClassConfig],
+  runtime_alias~ : String = "napi",
 ) -> TypeDefinition raise {
   let location = "\{filename}:\{node.line()}"
   if child(node, "type_parameters") is Some(_) ||
@@ -60,6 +61,7 @@ fn definition(
           text[colon + 1:].to_owned(),
           location,
           true,
+          runtime_alias~,
         ),
         label: Positional,
       })
@@ -90,7 +92,7 @@ fn definition(
           }
           parameters.push({
             name,
-            value_type: parse_value_type(text, location, true),
+            value_type: parse_value_type(text, location, true, runtime_alias~),
             label: Positional,
           })
         }
@@ -170,6 +172,7 @@ fn resolve_type(
   features : Array[String],
   location : String,
   classes : Array[ClassConfig],
+  runtime_alias~ : String = "napi",
 ) -> Unit raise {
   match value {
     AsyncIteratorType(inner) => {
@@ -178,13 +181,29 @@ fn resolve_type(
           features.push(feature)
         }
       }
-      resolve_type(inner, declarations, types, features, location, classes)
+      resolve_type(
+        inner,
+        declarations,
+        types,
+        features,
+        location,
+        classes,
+        runtime_alias~,
+      )
     }
     JsPromiseType(inner) => {
       if !features.contains("async") {
         features.push("async")
       }
-      resolve_type(inner, declarations, types, features, location, classes)
+      resolve_type(
+        inner,
+        declarations,
+        types,
+        features,
+        location,
+        classes,
+        runtime_alias~,
+      )
     }
     DateType => if !features.contains("date") { features.push("date") }
     SymbolType => if !features.contains("symbol") { features.push("symbol") }
@@ -192,32 +211,96 @@ fn resolve_type(
       if !features.contains("set") {
         features.push("set")
       }
-      resolve_type(inner, declarations, types, features, location, classes)
+      resolve_type(
+        inner,
+        declarations,
+        types,
+        features,
+        location,
+        classes,
+        runtime_alias~,
+      )
     }
     IteratorType(inner) => {
       if !features.contains("iterator") {
         features.push("iterator")
       }
-      resolve_type(inner, declarations, types, features, location, classes)
+      resolve_type(
+        inner,
+        declarations,
+        types,
+        features,
+        location,
+        classes,
+        runtime_alias~,
+      )
     }
     CallbackType(params, ret, _) => {
       if !features.contains("callback") {
         features.push("callback")
       }
       for p in params {
-        resolve_type(p, declarations, types, features, location, classes)
+        resolve_type(
+          p,
+          declarations,
+          types,
+          features,
+          location,
+          classes,
+          runtime_alias~,
+        )
       }
-      resolve_type(ret, declarations, types, features, location, classes)
+      resolve_type(
+        ret,
+        declarations,
+        types,
+        features,
+        location,
+        classes,
+        runtime_alias~,
+      )
     }
     OptionType(inner) | ArrayType(inner) | MapType(inner) =>
-      resolve_type(inner, declarations, types, features, location, classes)
+      resolve_type(
+        inner,
+        declarations,
+        types,
+        features,
+        location,
+        classes,
+        runtime_alias~,
+      )
     EitherType(a, b) => {
-      resolve_type(a, declarations, types, features, location, classes)
-      resolve_type(b, declarations, types, features, location, classes)
+      resolve_type(
+        a,
+        declarations,
+        types,
+        features,
+        location,
+        classes,
+        runtime_alias~,
+      )
+      resolve_type(
+        b,
+        declarations,
+        types,
+        features,
+        location,
+        classes,
+        runtime_alias~,
+      )
     }
     TupleType(items) =>
       for item in items {
-        resolve_type(item, declarations, types, features, location, classes)
+        resolve_type(
+          item,
+          declarations,
+          types,
+          features,
+          location,
+          classes,
+          runtime_alias~,
+        )
       }
     NamedType(name) => {
       if types.any(t => t.name == name) {
@@ -226,7 +309,7 @@ fn resolve_type(
       guard declarations.get(name) is Some((node, filename)) else {
         fail("\{location}: unresolved exported type \{name}")
       }
-      let def = definition(node, filename, classes)
+      let def = definition(node, filename, classes, runtime_alias~)
       types.push(def)
       let fields = match def.shape {
         StructShape(fields) => fields
@@ -245,6 +328,7 @@ fn resolve_type(
           features,
           "\{filename}:\{def.line}",
           classes,
+          runtime_alias~,
         )
       }
     }

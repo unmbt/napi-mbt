@@ -95,6 +95,14 @@ async fn main {
     rejected(executable, ["init", conflict], temp, env)
     assert_true(!@fs.exists(conflict + "/package.json"))
     ignore(checked(executable, ["init", dir, "--name", "native-fixture"], temp, { "PATH": "" }))
+    assert_true(!@fs.exists(dir + "/stub.c"))
+    assert_true(!@fs.exists(dir + "/napi_exports.mbt"))
+    assert_true(!@fs.exists(dir + "/napi_glue.c"))
+    assert_true(!@fs.exists(dir + "/napi_manifest.json"))
+    assert_true(!@fs.exists(dir + "/napi-mbt.schema.json"))
+    assert_true(!@fs.exists(dir + "/bump.config.json"))
+    assert_true(@fs.exists(dir + "/.napi-mbt/manifest.json"))
+    assert_true(@fs.exists(dir + "/.napi-mbt/schema.json"))
     let source = @fs.read_text(dir + "/lib.mbt")
     rejected(executable, ["init", dir], temp, env)
     assert_eq(@fs.read_text(dir + "/lib.mbt"), source)
@@ -128,7 +136,7 @@ async fn main {
     @fs.remove(dir + "/duplicate.mbt")
     rejected(executable, ["generate", dir, "--generator=node"], temp, env)
     let config = @fs.read_text(dir + "/napi-mbt.json").replace_all(old="\"napiVersion\": 4", new="\"napiVersion\": 7")
-    @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":1,\"features\":[\"bigint\"]}")
+    @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":1,\"runtime\":\"package\",\"features\":[\"bigint\"]}")
     rejected(executable, ["generate", dir], temp, env)
     @fs.write_text(dir + "/napi-mbt.json", config)
     rejected(executable, ["build", dir], temp, { "PATH": "" })
@@ -140,19 +148,20 @@ async fn main {
       #|pub fn failure() -> Unit raise { fail("native fixture failure") }
       #|///|
       #|#export_name("touch")
-      #|pub fn touch(buf : NapiBufferView) -> Unit raise { buf.store8(0, buf.load8(0) + 1) }
+      #|pub fn touch(buf : @napi.NapiBufferView) -> Unit raise { buf.store8(0, buf.load8(0) + 1) }
       #|///|
-      #|let saved : Ref[NapiBufferView?] = Ref(None)
+      #|let saved : Ref[@napi.NapiBufferView?] = Ref(None)
       #|///|
       #|#export_name("save_buffer")
-      #|pub fn save_buffer(buf : NapiBufferView) -> Unit { saved.val = Some(buf) }
+      #|pub fn save_buffer(buf : @napi.NapiBufferView) -> Unit { saved.val = Some(buf) }
       #|///|
       #|#export_name("saved_alive")
       #|pub fn saved_alive() -> Bool { match saved.val { Some(buf) => buf.is_alive; None => false } }
       #|///|
       #|#export_name("save_failure")
-      #|pub fn save_failure(buf : NapiBufferView) -> Unit raise { saved.val = Some(buf); fail("saved failure") }
+      #|pub fn save_failure(buf : @napi.NapiBufferView) -> Unit raise { saved.val = Some(buf); fail("saved failure") }
       #|
+    @fs.write_text(dir + "/moon.pkg", "import {\n  \"unmbt/napi-mbt/runtime\" @napi,\n}\n\npkgtype(kind: \"foreign_library\")\n")
     @fs.write_text(dir + "/lib.mbt", source + extra)
     ignore(checked(executable, ["generate", dir], temp, env))
     let before = @fs.read_text(dir + "/moon.pkg")
@@ -160,17 +169,20 @@ async fn main {
     assert_eq(@fs.read_text(dir + "/moon.pkg"), before)
     rejected(executable, ["build", dir, "--target=not-a-target"], temp, env)
     if @env.get_env_var("OS") == Some("Windows_NT") {
-      @fs.write_text(dir + "/napi-mbt.json", "{\"builder\":\"gcc\"}")
+      @fs.write_text(dir + "/napi-mbt.json", "{\"builder\":\"gcc\",\"runtime\":\"package\"}")
       rejected(executable, ["build", dir], temp, env)
       @fs.write_text(dir + "/napi-mbt.json", config)
     }
-    let stub = @fs.read_text(dir + "/stub.c")
-    @fs.write_text(dir + "/stub.c", "#error expected child compiler failure\n")
+    @fs.write_text(dir + "/broken.c", "#error expected child compiler failure\n")
+    @fs.write_text(dir + "/moon.pkg", before + "\noptions(\"native-stub\": [\"broken.c\"])\n")
     rejected(executable, ["build", dir, "--release"], temp, env)
-    @fs.write_text(dir + "/stub.c", stub)
+    @fs.remove(dir + "/broken.c")
+    @fs.write_text(dir + "/moon.pkg", before)
     ignore(checked(executable, ["build", dir, "--release"], temp, env))
     assert_eq(@fs.read_text(dir + "/moon.pkg"), before)
     assert_true(!@fs.exists(dir + "/_build"))
+    assert_true(!@fs.exists(dir + "/napi_exports.mbt"))
+    assert_true(!@fs.exists(dir + "/napi_glue.c"))
     if label == "release" { ignore(checked(executable, ["build", dir], temp, env)) }
     let pkg_path = dir + "/package.json"
     guard @json.parse(@fs.read_text(pkg_path)) is Object(pkg) else { fail("Invalid fixture package") }

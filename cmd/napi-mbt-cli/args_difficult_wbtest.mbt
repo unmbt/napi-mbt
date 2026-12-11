@@ -9,6 +9,7 @@ test "reject invalid commands options and values" {
       ["generate", "--generator"],
       ["generate", "--generator=invalid"],
       ["init", "--name"],
+      ["init", "--cjs-only", "--esm-only"],
       ["generate", "--release"],
     ] {
     let rejected = try {

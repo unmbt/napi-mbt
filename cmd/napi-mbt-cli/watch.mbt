@@ -1,5 +1,12 @@
 ///|
-fn watch_ignored(path : String, output : String) -> Bool {
+fn watch_ignored(
+  path : String,
+  output : String,
+  out_dir~ : String = ".",
+  source_dir~ : String = ".",
+) -> Bool {
+  let path = path.replace_all(old="\\", new="/")
+  let output = output.replace_all(old="\\", new="/")
   if path == output || path.has_prefix(output + "/") {
     return true
   }
@@ -8,7 +15,7 @@ fn watch_ignored(path : String, output : String) -> Bool {
       return true
     }
   }
-  if generated_input_files.contains(path) {
+  if is_generated_output_path(path, out_dir~, source_dir~) {
     return true
   }
   path.has_suffix(".mbti") ||
@@ -54,12 +61,21 @@ async fn watch_build(
   } else {
     "artifacts"
   }
+  let current_out_dir = Ref(config(dir).out_dir catch { _ => "." })
+  let current_source_dir = Ref(config(dir).source_dir catch { _ => "." })
   let watcher = @fs.Watcher(
     dir,
     debounce_timeout=150,
     max_debounce_delay=1000,
     report_child_event=true,
-    ignored_paths=path => watch_ignored(path, relative_output),
+    ignored_paths=path => {
+      watch_ignored(
+        path,
+        relative_output,
+        out_dir=current_out_dir.val,
+        source_dir=current_source_dir.val,
+      )
+    },
   )
   defer watcher.close()
   let mut identity = watch_package_identity(dir) catch { _ => "invalid" }
@@ -67,6 +83,11 @@ async fn watch_build(
   let mut dirty = true
   while true {
     if dirty {
+      let refreshed = Some(config(dir)) catch { _ => None }
+      if refreshed is Some(c) {
+        current_out_dir.val = c.out_dir
+        current_source_dir.val = c.source_dir
+      }
       eprintln("[napi-mbt] watch: building")
       while true {
         let snapshot_before = watch_input_snapshot(dir, excluded)
@@ -86,6 +107,11 @@ async fn watch_build(
           }
         }
         if !retry {
+          let after = Some(config(dir)) catch { _ => None }
+          if after is Some(c) {
+            current_out_dir.val = c.out_dir
+            current_source_dir.val = c.source_dir
+          }
           last_snapshot = watch_input_snapshot(dir, excluded)
           break
         }
@@ -99,7 +125,8 @@ async fn watch_build(
         Rename(old~, new~) => [old, new]
       }
       for path in paths {
-        if path == "package.json" {
+        let normalized = path.replace_all(old="\\", new="/")
+        if normalized == "package.json" {
           // Entry points and file lists are generated; name/version are inputs.
           let next = watch_package_identity(dir) catch {
             error => error.to_string()
@@ -108,7 +135,12 @@ async fn watch_build(
             identity = next
             dirty = true
           }
-        } else if !watch_ignored(path, relative_output) {
+        } else if !watch_ignored(
+            normalized,
+            relative_output,
+            out_dir=current_out_dir.val,
+            source_dir=current_source_dir.val,
+          ) {
           dirty = true
         }
       }

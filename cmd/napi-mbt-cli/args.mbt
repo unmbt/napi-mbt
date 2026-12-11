@@ -27,10 +27,38 @@ fn cli_command() -> @argparse.Command {
           OptionArg(
             "runtime",
             long="runtime",
-            about="Runtime mode (vendored or package)",
+            about="Runtime mode (package or vendored; default: package)",
+          ),
+          OptionArg(
+            "out-dir",
+            long="out-dir",
+            about="Directory for generated JS/TS loaders and declarations",
+          ),
+          OptionArg(
+            "source-dir",
+            long="source-dir",
+            about="MoonBit source directory (default: .)",
           ),
         ],
-        flags=[FlagArg("force", long="force", about="Overwrite existing files")],
+        flags=[
+          FlagArg("force", long="force", about="Overwrite existing files"),
+          FlagArg(
+            "with-release",
+            long="with-release",
+            about="Generate bump.config.json for bumpp release automation",
+          ),
+          FlagArg(
+            "no-ci",
+            long="no-ci",
+            about="Skip generating .github/workflows/build.yml",
+          ),
+          FlagArg(
+            "cjs-only",
+            long="cjs-only",
+            about="Generate CommonJS loader only",
+          ),
+          FlagArg("esm-only", long="esm-only", about="Generate ESM loader only"),
+        ],
       ),
       Command(
         "generate",
@@ -41,6 +69,11 @@ fn cli_command() -> @argparse.Command {
             "check",
             long="check",
             about="Check generated files without writing",
+          ),
+          FlagArg(
+            "emit-glue",
+            long="emit-glue",
+            about="Also emit napi_exports.mbt and napi_glue.c under .napi-mbt/generated/ for inspection",
           ),
         ],
       ),
@@ -132,7 +165,8 @@ fn parse_cli(argv : Array[String]) -> Array[String] raise {
   normalized.push(values.values.get("directory").unwrap()[0])
   for
     option in [
-      "name", "target", "output-dir", "runtime", "x64", "arm64", "output",
+      "name", "target", "output-dir", "runtime", "out-dir", "source-dir", "x64",
+      "arm64", "output",
     ] {
     if values.values.get(option) is Some([value, ..]) {
       normalized.push("--" + option)
@@ -141,12 +175,15 @@ fn parse_cli(argv : Array[String]) -> Array[String] raise {
   }
   for
     flag in [
-      "force", "check", "release", "dry-run", "json", "watch", "verbose", "cache",
-      "no-cache",
+      "force", "with-release", "no-ci", "cjs-only", "esm-only", "check", "emit-glue",
+      "release", "dry-run", "json", "watch", "verbose", "cache", "no-cache",
     ] {
     if values.flags.get(flag) == Some(true) {
       normalized.push("--" + flag)
     }
+  }
+  if normalized.contains("--cjs-only") && normalized.contains("--esm-only") {
+    fail("--cjs-only cannot be combined with --esm-only")
   }
   if normalized.contains("--watch") && normalized.contains("--dry-run") {
     fail("--watch cannot be combined with --dry-run")

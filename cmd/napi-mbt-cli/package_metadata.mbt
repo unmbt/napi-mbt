@@ -52,22 +52,107 @@ let managed_package_files : Array[String] = [
 ]
 
 ///|
-fn package_metadata(pkg : Map[String, Json], conf : Config) -> Json raise {
-  pkg["main"] = Json(if conf.cjs { "index.cjs" } else { "index.mjs" })
+fn extract_managed_prefix(entry : String) -> String? {
+  let mut normalized = entry.replace_all(old="\\", new="/")
+  if normalized.has_prefix("./") {
+    normalized = normalized[2:].to_owned()
+  }
+  for name in managed_package_files {
+    if normalized == name {
+      return Some("")
+    }
+    if normalized.has_suffix("/" + name) {
+      return Some(normalized[:normalized.length() - name.length()].to_owned())
+    }
+  }
+  None
+}
+
+///|
+fn collect_managed_prefixes(
+  pkg : Map[String, Json],
+  current_prefix : String,
+) -> Array[String] {
+  let prefixes = ["", current_prefix]
+  fn add_path(value : Json?) -> Unit {
+    if value is Some(String(path)) &&
+      extract_managed_prefix(path) is Some(prefix) &&
+      !prefixes.contains(prefix) {
+      prefixes.push(prefix)
+    }
+  }
+  add_path(pkg.get("main"))
+  add_path(pkg.get("module"))
+  add_path(pkg.get("types"))
+  if pkg.get("exports") is Some(Object(exports)) &&
+    exports.get(".") is Some(Object(root)) {
+    add_path(root.get("default"))
+    for cond in ["require", "import"] {
+      if root.get(cond) is Some(Object(branch)) {
+        add_path(branch.get("default"))
+        add_path(branch.get("types"))
+      }
+    }
+  }
+  prefixes
+}
+
+///|
+fn is_managed_package_file(file : String, prefixes : Array[String]) -> Bool {
+  for prefix in prefixes {
+    if prefix.is_empty() {
+      if managed_package_files.contains(file) {
+        return true
+      }
+    } else if file.has_prefix(prefix) &&
+      managed_package_files.contains(file[prefix.length():].to_owned()) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn package_metadata(
+  pkg : Map[String, Json],
+  conf : Config,
+  include_manifest~ : Bool = false,
+) -> Json raise {
+  let prefix = out_prefix(conf.out_dir)
+  let prefixes = collect_managed_prefixes(pkg, prefix)
+  let dual = conf.cjs && conf.esm
+  let primary_types = if dual {
+    "index.d.ts"
+  } else if conf.cjs {
+    "index.d.cts"
+  } else {
+    "index.d.mts"
+  }
+  pkg["main"] = Json(
+    prefix + (if conf.cjs { "index.cjs" } else { "index.mjs" }),
+  )
   if conf.esm {
-    pkg["module"] = "index.mjs"
+    pkg["module"] = Json(prefix + "index.mjs")
   } else {
     pkg.remove("module")
   }
-  pkg["types"] = "index.d.ts"
+  pkg["types"] = Json(prefix + primary_types)
   let root : Map[String, Json] = Map([])
   if conf.cjs {
-    root["require"] = { "types": "./index.d.cts", "default": "./index.cjs" }
+    root["require"] = {
+      "types": Json("./" + prefix + "index.d.cts"),
+      "default": Json("./" + prefix + "index.cjs"),
+    }
   }
   if conf.esm {
-    root["import"] = { "types": "./index.d.mts", "default": "./index.mjs" }
+    root["import"] = {
+      "types": Json("./" + prefix + "index.d.mts"),
+      "default": Json("./" + prefix + "index.mjs"),
+    }
   }
-  root["default"] = Json(if conf.cjs { "./index.cjs" } else { "./index.mjs" })
+  root["default"] = Json(
+    "./" + prefix + (if conf.cjs { "index.cjs" } else { "index.mjs" }),
+  )
   let exports = match pkg.get("exports") {
     Some(Object(values)) if values.keys().any(key => key.has_prefix(".")) =>
       values
@@ -76,20 +161,25 @@ fn package_metadata(pkg : Map[String, Json], conf : Config) -> Json raise {
   exports["."] = Json(root)
   pkg["exports"] = Json(exports)
   let files = strings(pkg, "files").filter(file => {
-    !managed_package_files.contains(file)
+    !is_managed_package_file(file, prefixes)
   })
   if !files.contains("licenses") {
     files.push("licenses")
   }
-  files.append(["index.d.ts", "napi_manifest.json"])
+  if dual {
+    files.push(prefix + "index.d.ts")
+  }
+  if include_manifest {
+    files.push("napi_manifest.json")
+  }
   if !conf.worker_tasks.is_empty() {
-    files.append(["napi_workers.cjs", "napi_worker_entry.cjs"])
+    files.append([prefix + "napi_workers.cjs", prefix + "napi_worker_entry.cjs"])
   }
   if conf.cjs {
-    files.append(["index.cjs", "index.d.cts"])
+    files.append([prefix + "index.cjs", prefix + "index.d.cts"])
   }
   if conf.esm {
-    files.append(["index.mjs", "index.d.mts"])
+    files.append([prefix + "index.mjs", prefix + "index.d.mts"])
   }
   pkg["files"] = Json(files)
   let engines = match pkg.get("engines") {

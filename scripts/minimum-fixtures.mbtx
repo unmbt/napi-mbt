@@ -29,10 +29,10 @@ async fn main {
   for mode in ["cjs", "dual", "async"] {
     let dir = temp + "/" + mode
     checked(binary, ["init", dir, "--name", "minimum-fixture"])
-    @fs.write_text(dir + "/napi-mbt.json", ({ "napiVersion": if mode == "async" { 8 } else { 4 }, "esm": mode != "cjs" } : Json).stringify())
+    @fs.write_text(dir + "/napi-mbt.json", ({ "napiVersion": if mode == "async" { 8 } else { 4 }, "runtime": "package", "esm": mode != "cjs" } : Json).stringify())
     if mode == "async" {
-      @fs.write_text(dir + "/moon.mod", "name = \"minimum-fixture\"\npreferred_target = \"native\"\nimport { \"moonbitlang/async@0.22.10\" }\n")
-      @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg").replace_all(old="import {", new="import { \"moonbitlang/async\","))
+      @fs.write_text(dir + "/moon.mod", "name = \"minimum-fixture\"\npreferred_target = \"native\"\nimport { \"unmbt/napi-mbt@0.4.0\", \"moonbitlang/async@0.22.10\" }\n")
+      @fs.write_text(dir + "/moon.pkg", "import { \"moonbitlang/async\" }\npkgtype(kind: \"foreign_library\")\n")
       @fs.write_text(dir + "/lib.mbt", @fs.read_text(dir + "/lib.mbt") + "\n///|\n#export_name(\"delay\")\npub async fn delay(ms : Int, value : String) -> String { @async.sleep(ms); value }\n")
       if !@fs.exists(".repos/moonbitlang/async/0.22.10") && !@fs.exists(".mooncakes/moonbitlang/async") {
         checked("moon", ["fetch", "moonbitlang/async@0.22.10"])

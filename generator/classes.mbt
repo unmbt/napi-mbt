@@ -122,6 +122,7 @@ fn parse_classes(
   configs : Array[ClassConfig],
   functions : Map[String, (@syntax.Node, String)],
   declarations : Map[String, (@syntax.Node, String)],
+  runtime_alias~ : String = "napi",
 ) -> Array[ParsedClass] raise {
   let classes = []
   let names : Map[String, Bool] = Map([])
@@ -156,6 +157,7 @@ fn parse_classes(
           "class_\{id}_" + suffix,
           node.line(),
           binding,
+          runtime_alias~,
         ),
         configs,
       )

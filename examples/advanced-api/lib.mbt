@@ -1,4 +1,44 @@
 ///|
+using @napi {
+  type NapiEnv,
+  type NapiValue,
+  type NapiObject,
+  type NapiFunction,
+  type NapiArray,
+  type NapiExternal,
+  type NapiEscapableHandleScopeGuard,
+  type NapiDataView,
+  type NapiBigInt64Array,
+  type NapiBigUint64Array,
+  type NapiTypeTag,
+  type NapiSymbol,
+  type NapiTypedThreadsafeFunction,
+  type UnmanagedBuffer,
+  napi_object_new,
+  set_Int,
+  get_Int,
+  set_String,
+  napi_external_buffer,
+  napi_external_arraybuffer,
+  napi_external_string_latin1,
+  napi_object_seal,
+  napi_type_tag_object,
+  napi_object_freeze,
+  napi_check_object_type_tag,
+  napi_symbol_for,
+  napi_syntax_error,
+  napi_throw_syntax_error,
+  napi_module_file_name,
+  napi_property_key,
+  napi_buffer_from_arraybuffer,
+  napi_detach_arraybuffer,
+  napi_is_detached_arraybuffer,
+  napi_get_instance_data,
+  napi_set_instance_data,
+  napi_version,
+}
+
+///|
 /// Read and write properties through an environment-bound low-level object.
 #export_name("objectInfo")
 pub fn object_info(env : NapiEnv, input : NapiObject) -> NapiObject raise {

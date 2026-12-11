@@ -19,23 +19,23 @@ async fn main {
   defer @fs.remove(temp, recursive=true)
   let dir = temp + "/project"
   checked(binary, ["init", dir, "--name", "owned-binary-fixture"])
-  @fs.write_text(dir + "/moon.mod", "name = \"test/owned-binary\"\npreferred_target = \"native\"\nimport { \"moonbitlang/async@0.22.10\" }\n")
-  @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg").replace_all(old="import {", new="import { \"moonbitlang/async\","))
+  @fs.write_text(dir + "/moon.mod", "name = \"test/owned-binary\"\npreferred_target = \"native\"\nimport { \"unmbt/napi-mbt@0.4.0\", \"moonbitlang/async@0.22.10\" }\n")
+  @fs.write_text(dir + "/moon.pkg", "import { \"moonbitlang/async\", \"unmbt/napi-mbt/runtime\" @napi }\npkgtype(kind: \"foreign_library\")\n")
   checked("moon", ["check", "--target", "native"], cwd=dir)
-  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":8}")
+  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":8,\"runtime\":\"package\"}")
   let source = StringBuilder()
   for tag in ["Uint8Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "DataView", "ArrayBuffer"] {
-    let name = "Napi" + tag
+    let name = "@napi.Napi" + tag
     source.write_string("///|\n#export_name(\"echo_\{tag}\")\npub fn echo_\{tag}(v : \{name}) -> \{name} { v }\n")
     source.write_string("///|\n#export_name(\"async_\{tag}\")\npub async fn async_\{tag}(v : \{name}) -> \{name} { @async.sleep(5); v }\n")
   }
-  source.write_string("///|\n#export_name(\"nested\")\npub fn nested(v : Map[String, (NapiInt32Array, NapiArrayBuffer?)]) -> Map[String, (NapiInt32Array, NapiArrayBuffer?)] { v }\n")
-  source.write_string("///|\n#export_name(\"construct\")\npub fn construct() -> NapiInt32Array { let values = NapiInt32Array::new([-1, 2]); if values.length() != 2 { abort(\"length\") }; NapiInt32Array::new(values.to_array()) }\n")
+  source.write_string("///|\n#export_name(\"nested\")\npub fn nested(v : Map[String, (@napi.NapiInt32Array, @napi.NapiArrayBuffer?)]) -> Map[String, (@napi.NapiInt32Array, @napi.NapiArrayBuffer?)] { v }\n")
+  source.write_string("///|\n#export_name(\"construct\")\npub fn construct() -> @napi.NapiInt32Array { let values = @napi.NapiInt32Array::new([-1, 2]); if values.length() != 2 { abort(\"length\") }; @napi.NapiInt32Array::new(values.to_array()) }\n")
   @fs.write_text(dir + "/lib.mbt", source.to_string())
   let asan = @env.args().contains("--asan")
   if asan {
     let flags = if @env.get_env_var("OS") == Some("Windows_NT") { "/fsanitize=address /Z7" } else { "-fsanitize=address -fno-omit-frame-pointer -g" }
-    @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg").replace_all(old="\"cc-flags\": \"\"", new="\"cc-flags\": \"" + flags + "\"").replace_all(old="\"stub-cc-flags\": \"\"", new="\"stub-cc-flags\": \"" + flags + "\""))
+    @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg") + "\noptions(link: { \"native\": { \"cc-flags\": \"" + flags + "\", \"stub-cc-flags\": \"" + flags + "\" } })\n")
   }
   checked(binary, ["build", dir, "--release"])
   let _proc_res = @async.with_timeout(180000, () => @process.run(binary, ["build", dir, "--release", "--verbose"], stdout=Collect, stderr=Collect))

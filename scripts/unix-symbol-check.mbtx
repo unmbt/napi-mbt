@@ -35,18 +35,7 @@ async fn main {
   })
   assert_eq(js_res.exit_code, 0, msg=js_res.stdout_text() + js_res.stderr_text())
   let raw_pkg = @fs.read_text(project + "/moon.pkg")
-  let package_text = raw_pkg
-    .replace_all(
-      old="\"exports\": [ ],",
-      new="\"exports\": [\"read\", \"write\"],",
-    )
-    .replace_all(
-      old="\"exports\": [],",
-      new="\"exports\": [\"read\", \"write\"],",
-    )
-  if package_text == raw_pkg {
-    fail("Failed to inject exports into moon.pkg")
-  }
+  let package_text = raw_pkg + "\noptions(link: { \"native\": { \"exports\": [\"read\", \"write\"] } })\n"
   @fs.write_text(project + "/moon.pkg", package_text)
   let res = @async.with_timeout(180000, () => {
     @process.run(binary, ["build", project, "--release"], cwd=root, stdout=Collect, stderr=Collect)

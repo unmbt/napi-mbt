@@ -15,12 +15,13 @@
 | `prepublish [directory] --target <target>` | 校验发布构件，准备 npm 平台包元数据 |
 
 不加 `--check` 时，生成器先校验整个包，再替换管理的文件。`napi-mbt.json` 使用严格
-JSON，生成的 `napi-mbt.schema.json` 提供编辑器校验。例如：
+JSON，生成的 `.napi-mbt/schema.json` 提供编辑器校验。例如：
 
 ```json
 {
-  "$schema": "./napi-mbt.schema.json",
+  "$schema": "./.napi-mbt/schema.json",
   "napiVersion": 8,
+  "runtime": "package",
   "builder": "auto",
   "cjs": true,
   "esm": true
@@ -41,8 +42,8 @@ ArrayBuffer-backed Buffer view 用 10。签名需要的 feature 会自动推导�
 
 导出放在根 MoonBit 包中，解析器跨该包源码文件解析签名和引用的值类型。
 泛型导出、未解析类型及不支持的签名会带文件名、行号报错。
-导出函数、值类型前的 `///` 文档进入声明和 `napi_manifest.json`；错误说明也由同一
-校验后的 IR 派生。
+导出函数、值类型前的 `///` 文档进入声明和 `.napi-mbt/manifest.json`（`prepublish`
+组装发布包时会按需复制为 `napi_manifest.json`）；错误说明也由同一校验后的 IR 派生。
 
 详见[类型](types.md)、[class/callback](classes-callbacks.md)、[异步](async.md)和
 [构建/watch](build.md)。[完整示例源码](../../scripts/fixtures/documented-addon.mbt.txt)

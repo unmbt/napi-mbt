@@ -8,14 +8,18 @@ async fn resolve_compiler(path : String, dir : String) -> String {
 }
 
 ///|
-async fn configured_native_compiler(dir : String, builder : String) -> String? {
+async fn configured_native_compiler(
+  dir : String,
+  builder : String,
+  source_dir~ : String = ".",
+) -> String? {
   if builder == "gcc" || builder == "clang" {
     return Some(require_command(builder))
   }
   if @env.get_env_var("MOON_CC") is Some(path) {
     return Some(resolve_compiler(path, dir))
   }
-  package_native_compiler(dir)
+  package_native_compiler(source_path(dir, source_dir))
 }
 
 ///|
@@ -69,17 +73,18 @@ async fn prepare_posix_compiler(
   workspace : String,
   compiler : String,
   validated~ : Bool = false,
+  source_dir~ : String = ".",
 ) -> String {
   if !validated {
     validate_package_compilers(workspace, compiler)
   }
-  let source = workspace + "/.napi-mbt/cc.c"
-  let driver = workspace + "/.napi-mbt/cc"
+  let source = join_path(workspace, ".napi-mbt/cc.c")
+  let driver = join_path(workspace, ".napi-mbt/cc")
   let archiver = @env.get_env_var("MOON_AR").unwrap_or(
     command(compiler, ["-print-prog-name=ar"], workspace).trim().to_owned(),
   )
   let archive_path = resolve_compiler(archiver, workspace)
-  let archive_link = workspace + "/.napi-mbt/ar"
+  let archive_link = join_path(workspace, ".napi-mbt/ar")
   if @fs.exists(archive_link) &&
     @fs.realpath(archive_link) != @fs.realpath(archive_path) {
     @fs.remove(archive_link)
@@ -95,7 +100,7 @@ async fn prepare_posix_compiler(
     write_text_file(source, contents)
     ignore(command(compiler, [source, "-o", driver], workspace))
   }
-  let path = workspace + "/moon.pkg"
+  let path = join_path(source_path(workspace, source_dir), "moon.pkg")
   let text = read_text(path)
   let updated = package_set(
     text,
