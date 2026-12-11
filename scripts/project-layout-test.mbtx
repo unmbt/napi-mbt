@@ -373,6 +373,6 @@ async fn main {
   )
 
   println(
-    "Layout optimization tests passed (package default, async root check/test, .mooncakes cache filtering, outDir/sourceDir, vendored sourceDir, custom alias, workers+outDir, user moon.work, single-module TS NodeNext, prepublish/generate lifecycle, --emit-glue, --no-ci, --with-release)",
+    "Project layout tests passed (package default, async root check/test, .mooncakes cache filtering, outDir/sourceDir, vendored sourceDir, custom alias, workers+outDir, user moon.work, single-module TS NodeNext, prepublish/generate lifecycle, --emit-glue, --no-ci, --with-release)",
   )
 }

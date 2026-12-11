@@ -28,4 +28,4 @@ defaultBox.dispose();
 // 4. @napi module_exports hook
 assert.strictEqual(addon.customFlag, 'initialized-by-hook');
 
-console.log('P2 labeled/optional params, enum @napi value, doc-directive class, and module_exports passed');
+console.log('Labeled/optional params, enum @napi value, doc-directive class, and module_exports passed');

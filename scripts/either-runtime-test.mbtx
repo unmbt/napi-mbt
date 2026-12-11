@@ -14,10 +14,10 @@ async fn checked(binary : String, args : Array[String]) -> Unit {
 async fn main {
   let root = @fs.realpath(".")
   let binary = @fs.realpath(@env.args().get(1).unwrap_or("_build/native/debug/build/cmd/napi-mbt-cli/napi-mbt-cli.exe"))
-  let temp = @fs.tmpdir(prefix="napi-mbt-p1-")
+  let temp = @fs.tmpdir(prefix="napi-mbt-either-runtime-")
   defer @fs.remove(temp, recursive=true)
   let dir = temp + "/addon"
-  checked(binary, ["init", dir, "--name", "p1-package-addon", "--runtime", "package"])
+  checked(binary, ["init", dir, "--name", "either-runtime-addon", "--runtime", "package"])
   assert_true(!@fs.exists(dir + "/napi_runtime_version.mbt"))
   assert_true(!@fs.exists(dir + "/stub.c"))
   assert_true(@fs.read_text(dir + "/napi-mbt.json").contains("\"package\""))
@@ -73,6 +73,6 @@ async fn main {
   @fs.write_text(dir + "/lib.mbt", source)
   checked(binary, ["build", dir, "--release"])
   let target = @fs.readdir(dir + "/artifacts")[0]
-  checked("node", ["scripts/p1-features.test.cjs", dir + "/artifacts/" + target + "/napi_mbt.node"])
-  println("P1 NapiEither and package runtime checks passed")
+  checked("node", ["scripts/either-runtime.test.cjs", dir + "/artifacts/" + target + "/napi_mbt.node"])
+  println("NapiEither and package runtime checks passed")
 }

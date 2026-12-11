@@ -24,7 +24,7 @@
 
 ## 2. 核心优化方向
 
-### 2.1 P0：将 `init` 默认运行时切换为 `runtime: "package"`（立减 28 个文件）
+### 2.1 默认包模式运行时（`runtime: "package"`，立减 28 个文件）
 
 **现状与问题**：
 - `cmd/napi-mbt-cli/init.mbt`、`config.mbt` 和 `build.mbt` **已经实现** `--runtime package` 模式（通过 `moon.mod` 依赖 `unmbt/napi-mbt`、在 `moon.pkg` 中导入 `"unmbt/napi-mbt/runtime" @napi`，并支持 `async` 补丁），但当前 `init` 默认值仍为 `runtime = "vendored"`。
@@ -37,7 +37,7 @@
 
 ---
 
-### 2.2 P0：编译期胶水与内部元数据不再落盘到源码根目录（再减 4 个文件，并修复 `moon check` / `moon test`）
+### 2.2 编译期胶水与内部元数据隔离（再减 4 个文件，并修复 `moon check` / `moon test`）
 
 **现状与问题**：
 `generate.mbt` 会直接把 `napi_exports.mbt`、`napi_glue.c`、`napi_manifest.json`、`napi-mbt.schema.json` 写入用户根目录，带来三个明显问题：
@@ -54,7 +54,7 @@
 
 ---
 
-### 2.3 P1：整理 JS / TS 入口与源码目录结构（对标 `napi-rs` 的直观体验）
+### 2.3 JS / TS 入口与源码目录结构配置（对标 `napi-rs` 的直观体验）
 
 **现状与问题**：
 - 业务 `.mbt` 源码、`package.json`、`moon.mod` 与 5 个生成的 JS/TS 入口（`index.cjs`、`index.mjs`、`index.d.ts`、`index.d.cts`、`index.d.mts`）全部混在根目录。
@@ -71,7 +71,7 @@
 
 ---
 
-### 2.4 P1：隔离工作区与增量缓存复制优化（实战发现的连带问题）
+### 2.4 隔离工作区与增量缓存复制过滤（实战发现的连带问题）
 
 在 Windows 上用 `napi-mbt-csv`（启用 `moonbitlang/async@0.22.10`）实测时，还暴露出两个值得同步修复的工程问题：
 
@@ -86,7 +86,7 @@
 
 ## 3. 优化前后根目录对比
 
-完成 P0 + P1 优化后，一个标准 `napi-mbt-cli init` 项目的根目录可从 **40+ 个文件** 缩减到 **7~8 个核心文件**，与 `napi-rs` 保持同等清晰度：
+完成上述结构精简后，一个标准 `napi-mbt-cli init` 项目的根目录可从 **40+ 个文件** 缩减到 **7~8 个核心文件**，与 `napi-rs` 保持同等清晰度：
 
 ```text
 # 优化前（当前默认 vendored + 胶水落盘）
@@ -117,12 +117,12 @@ my-addon/
 
 ---
 
-## 4. 建议实施顺序
+## 4. 模块化改造与兼容性总览
 
-| 阶段 | 改动范围 | 收益 | 兼容性 |
+| 模块 | 改动范围 | 收益 | 兼容性 |
 | :--- | :--- | :--- | :--- |
-| **Phase 1** | 补齐 `package` runtime 下的 `async` / `streams` / `nativeTasks` / `workerTasks` / cache 回归测试，将 `init` 默认值切为 `package` | 新项目根目录立减 **28 个文件**，CLI 升级不再卡运行时模板版本 | 保留 `--runtime vendored` 与现有项目零破坏 |
-| **Phase 2** | 将 `napi_exports.mbt`、`napi_glue.c`、`napi_manifest.json`、`napi-mbt.schema.json` 收拢至 `.napi-mbt/`；简化默认 `moon.pkg` | 再减 **4 个文件**，并彻底恢复根目录 `moon check` / `moon test` 可用性 | `generate --emit-glue` 保留调试能力；旧项目手工 `moon.pkg` 仍被 `package_overlay.mbt` 兼容 |
-| **Phase 3** | 增加 `outDir` / `sourceDir` 配置、移除默认 `bump.config.json`、过滤 `.mooncakes/` 缓存复制中的 `examples/` 与测试文件、同步英文文档 `0.22.10` 版本号 | 目录结构与 `napi-rs` 齐平，Windows 增量缓存构建更稳更快 | 新字段全部提供向后兼容默认值 |
+| **包模式运行时** | 补齐 `package` runtime 下的 `async` / `streams` / `nativeTasks` / `workerTasks` / cache 回归测试，将 `init` 默认值切为 `package` | 新项目根目录立减 **28 个文件**，CLI 升级不再卡运行时模板版本 | 保留 `--runtime vendored` 与现有项目零破坏 |
+| **胶水与元数据隔离** | 将 `napi_exports.mbt`、`napi_glue.c`、`napi_manifest.json`、`napi-mbt.schema.json` 收拢至 `.napi-mbt/`；简化默认 `moon.pkg` | 再减 **4 个文件**，并彻底恢复根目录 `moon check` / `moon test` 可用性 | `generate --emit-glue` 保留调试能力；旧项目手工 `moon.pkg` 仍被 `package_overlay.mbt` 兼容 |
+| **目录配置与缓存过滤** | 增加 `outDir` / `sourceDir` 配置、移除默认 `bump.config.json`、过滤 `.mooncakes/` 缓存复制中的 `examples/` 与测试文件、同步英文文档 `0.22.10` 版本号 | 目录结构与 `napi-rs` 齐平，Windows 增量缓存构建更稳更快 | 新字段全部提供向后兼容默认值 |
 
 相关文档参见：[构建、加载器与监听模式](build.md)、[与 napi-rs 的对齐情况](napi-rs-comparison.md) 与 [路线图](roadmap.md)。

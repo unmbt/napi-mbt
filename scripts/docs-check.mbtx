@@ -20,7 +20,7 @@ async fn pinned_async_version() -> String {
 async fn check(path : String, async_version : String) -> Unit {
   let source = @fs.read_text(path)
   if source.contains("devenv.com") { fail("Removed tool reference in " + path) }
-  if !path.has_suffix("project-layout-optimization.md") {
+  if !path.has_suffix("project-layout.md") {
     let prefix = "moonbitlang/async@"
     let mut cursor = 0
     while cursor < source.length() {

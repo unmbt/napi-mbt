@@ -16,12 +16,12 @@ pkgtype(kind: "executable")
 supported_targets = "native"
 
 rule(
-  name: "gen_version",
-  command: "moon run scripts/gen_version.mbtx $input $output",
+  name: "generate_version",
+  command: "moon run scripts/generate-version.mbtx $input $output",
 )
 
 dev_build(
-  rule: "gen_version",
+  rule: "generate_version",
   input: "../../moon.mod",
   output: "generated_version.mbt",
 )

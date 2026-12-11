@@ -12,7 +12,7 @@ import {
 async fn main {
   let args = @env.args()
   guard args is [_, input, output] else {
-    fail("usage: gen_version.mbtx <moon.mod> <output.mbt>")
+    fail("usage: generate-version.mbtx <moon.mod> <output.mbt>")
   }
   let source = @fs.read_text(input)
   let document = @manifest.parse(@manifest.Kind::Mod, source, path=input)

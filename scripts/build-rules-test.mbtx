@@ -18,12 +18,12 @@ async fn main {
   defer @fs.remove(temp, recursive=true)
   @fs.mkdir(temp + "/scripts")
   @fs.mkdir(temp + "/cmd")
-  for name in ["gen_version.mbtx", "embed-resources.mbtx"] {
+  for name in ["generate-version.mbtx", "embed-resources.mbtx"] {
     @fs.write_binary(temp + "/scripts/" + name, @fs.read_binary(root + "/scripts/" + name))
   }
   let package_text =
     #|pkgtype(kind: "executable")
-    #|rule(name: "version", command: "moon run scripts/gen_version.mbtx $input $output")
+    #|rule(name: "version", command: "moon run scripts/generate-version.mbtx $input $output")
     #|dev_build(rule: "version", input: "../moon.mod", output: "version.mbt")
     #|rule(name: "assets", command: "moon run scripts/embed-resources.mbtx $input $output")
     #|dev_build(rule: "assets", input: "resources.json", output: "resources.mbt")
@@ -43,7 +43,7 @@ async fn main {
     assert_true(output.contains(resource))
   }
   @fs.write_text(temp + "/invalid.mod", "name = \"test/no-version\"\n")
-  let _proc_res = @process.run("moon", ["run", root + "/scripts/gen_version.mbtx", temp + "/invalid.mod", temp + "/invalid.mbt"], cwd=root, stdout=Collect, stderr=Collect)
+  let _proc_res = @process.run("moon", ["run", root + "/scripts/generate-version.mbtx", temp + "/invalid.mod", temp + "/invalid.mbt"], cwd=root, stdout=Collect, stderr=Collect)
   let code = _proc_res.exit_code
   assert_true(code != 0)
   assert_true(!@fs.exists(temp + "/invalid.mbt"))
