@@ -226,6 +226,13 @@ async fn build(
   if !no_cache && fallback is Some(reason) {
     eprintln("[napi-mbt] cache disabled: " + reason)
   }
+  let stat_index_path = join_path(dir, ".napi-mbt/stat-index.json")
+  let stat_index : StatIndex? = if cached {
+    Some(StatIndex::load(stat_index_path))
+  } else {
+    None
+  }
+  let inputs = input_snapshot(dir, excluded, conf~, stat_index?)
   let toolchain = build_toolchain(
     dir,
     conf.builder,
@@ -239,21 +246,39 @@ async fn build(
     dir,
     ".napi-mbt/cache/" + adapter_checksum(stable_json(identity)),
   )
-  let stat_index_path = join_path(partition, "stat-index.json")
-  let stat_index : StatIndex? = if cached {
-    Some(StatIndex::load(stat_index_path))
-  } else {
-    None
-  }
-  let inputs = input_snapshot(dir, excluded, conf~, stat_index?)
   let raw_inputs_path = join_path(partition, "raw-inputs.json")
   let cache_metadata_path = join_path(partition, "inputs.json")
   let workspace_dir = join_path(partition, "workspace")
   let inputs_digest = adapter_checksum(stable_json(inputs))
+  if cached {
+    for
+      path in [
+        join_path(dir, ".napi-mbt/cache"),
+        partition,
+        workspace_dir,
+        join_path(workspace_dir, ".napi-mbt"),
+        join_path(workspace_dir, "_build"),
+      ] {
+      if lstat_kind(path) is Some(kind) && kind != Directory {
+        fail("Build cache must contain real directories")
+      }
+    }
+    for
+      path in [
+        raw_inputs_path,
+        join_path(workspace_dir, ".napi-mbt/napi.lib"),
+        join_path(workspace_dir, ".napi-mbt/napi.lib.source"),
+        join_path(workspace_dir, ".napi-mbt/cc"),
+        join_path(workspace_dir, ".napi-mbt/cc.c"),
+      ] {
+      if lstat_kind(path) is Some(kind) && kind != Regular {
+        fail("Build cache metadata must be a regular file")
+      }
+    }
+  }
   let warm_fast_path = if cached &&
-    @fs.exists(workspace_dir) &&
-    @fs.kind(workspace_dir, follow_symlink=false) == Directory &&
-    @fs.exists(raw_inputs_path) &&
+    lstat_kind(workspace_dir) == Some(Directory) &&
+    lstat_kind(raw_inputs_path) == Some(Regular) &&
     validate_cache_metadata(cache_metadata_path) is Some(_) {
     let raw_matches = try
       read_text(raw_inputs_path).trim().to_owned() == inputs_digest
@@ -262,9 +287,10 @@ async fn build(
     }
     raw_matches &&
     (if windows() {
-      @fs.exists(join_path(workspace_dir, ".napi-mbt/napi.lib"))
+      lstat_kind(join_path(workspace_dir, ".napi-mbt/napi.lib")) ==
+      Some(Regular)
     } else {
-      @fs.exists(join_path(workspace_dir, ".napi-mbt/cc"))
+      lstat_kind(join_path(workspace_dir, ".napi-mbt/cc")) == Some(Regular)
     })
   } else {
     false
@@ -297,6 +323,11 @@ async fn build(
       }
     }
     copy_build_workspace(dir, stage, [], excluded~)
+    if input_snapshot(stage, [], conf~) != inputs {
+      fail(
+        "Project inputs changed during build; retry to preserve the previous artifacts",
+      )
+    }
     let generated = generate(stage, false, for_build=true)
     timer.stage("generate")
     mkdirp(join_path(stage, ".napi-mbt/include"))
@@ -390,13 +421,21 @@ async fn build(
     }
     if cached {
       for path in [join_path(dir, ".napi-mbt/cache"), partition, workspace] {
-        if @fs.exists(path) && @fs.kind(path, follow_symlink=false) != Directory {
+        if lstat_kind(path) is Some(kind) && kind != Directory {
           fail("Build cache must contain real directories")
         }
       }
       mkdirp(partition)
+      // Invalidate warm_fast_path metadata before mutating workspace so a
+      // concurrent edit, build failure, or kill can never leave stale
+      // raw-inputs.json claiming an older input snapshot matches workspace.
+      if lstat_kind(raw_inputs_path) is Some(kind) {
+        if kind != Regular {
+          fail("Build cache metadata must be a regular file")
+        }
+        @fs.remove(raw_inputs_path)
+      }
       sync_cache_tree(stage, workspace, cache_metadata_path)
-      write_text_file(raw_inputs_path, inputs_digest + "\n")
       println("[napi-mbt] cache workspace: " + workspace)
     }
     generated
@@ -405,24 +444,31 @@ async fn build(
     guard toolchain.librarian is Some(lib) else {
       fail("MSVC lib.exe is required")
     }
-    let definition = read_text(join_path(workspace, ".napi-mbt/node_api.def"))
+    let def_path = join_path(workspace, ".napi-mbt/node_api.def")
+    let lib_path = join_path(workspace, ".napi-mbt/napi.lib")
     let stamp = join_path(workspace, ".napi-mbt/napi.lib.source")
-    if !@fs.exists(join_path(workspace, ".napi-mbt/napi.lib")) ||
-      !@fs.exists(stamp) ||
+    for path in [def_path, lib_path, stamp] {
+      if lstat_kind(path) is Some(kind) && kind != Regular {
+        fail("Import library metadata must be a regular file")
+      }
+    }
+    let definition = read_text(def_path)
+    if lstat_kind(lib_path) != Some(Regular) ||
+      lstat_kind(stamp) != Some(Regular) ||
       read_text(stamp) != definition {
       ignore(
         command(
           lib,
           [
-            "/DEF:" + join_path(workspace, ".napi-mbt/node_api.def"),
-            "/OUT:" + join_path(workspace, ".napi-mbt/napi.lib"),
+            "/DEF:" + def_path,
+            "/OUT:" + lib_path,
             "/MACHINE:" +
             (if target == "win32-arm64-msvc" { "ARM64" } else { "X64" }),
           ],
           workspace,
         ),
       )
-      write_text_file(stamp, definition)
+      write_regular_atomic(stamp, definition, "Import library metadata")
     }
   }
   timer.stage("prepare")
@@ -531,16 +577,25 @@ async fn build(
     None
   }
   if package_before != package_after ||
-    input_snapshot(dir, excluded, conf~, stat_index?) != inputs ||
+    input_snapshot(dir, excluded, conf~, stat_index?, trust_user_files=false) !=
+    inputs ||
     cache_identity(dir, toolchain, target, mode) != identity {
     fail(
       "Project inputs changed during build; retry to preserve the previous artifacts",
     )
   }
+  if cached && !warm_fast_path {
+    write_regular_atomic(
+      raw_inputs_path,
+      inputs_digest + "\n",
+      "Build cache metadata",
+    )
+  }
   if stat_index is Some(index) {
-    index.save(stat_index_path) catch {
-      _ => ()
+    if inputs is Object(files) {
+      index.prune(files)
     }
+    index.save(stat_index_path)
   }
   let destination = join_path(output, "napi_mbt.node")
   let backup = pending + ".previous"

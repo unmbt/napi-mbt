@@ -46,6 +46,29 @@ async fn main {
   assert_eq(@fs.read_binary(dir + "/index.d.ts"), declaration)
   @fs.write_text(dir + "/lib.mbt", source)
   checked(binary, ["build", dir, "--release"])
+  // Verify concurrent input edit during a CACHED build also fails cleanly
+  // without poisoning warm_fast_path or mutating previous artifacts.
+  let cached_prev = @fs.read_binary(artifact)
+  let toolchain_cache = dir + "/.napi-mbt/cache/toolchain.json"
+  if @fs.exists(toolchain_cache) {
+    @fs.remove(toolchain_cache)
+  }
+  let v2 = source + "\n// cached build race v2\n"
+  @fs.write_text(dir + "/lib.mbt", v2)
+  let cached_log = temp + "/cached-race.log"
+  let cached_output = @process.redirect_to_file(cached_log)
+  @async.with_task_group(group => {
+    let child = @process.spawn(group, binary, ["build", dir, "--release", "--verbose"], stdout=Shared(cached_output), stderr=Shared(cached_output), cancel_handler=@process.hard_cancel())
+    defer child.cancel()
+    started(cached_log)
+    @fs.write_text(dir + "/lib.mbt", source + "\n// modified during cached build\n")
+    assert_true(child.wait() != 0)
+  })
+  cached_output.close()
+  assert_true(@fs.read_text(cached_log).contains("inputs changed during build"))
+  assert_eq(@fs.read_binary(artifact), cached_prev)
+  @fs.write_text(dir + "/lib.mbt", source)
+  checked(binary, ["build", dir, "--release"])
   let killed_log = temp + "/killed.log"
   let killed_output = @process.redirect_to_file(killed_log)
   @async.with_task_group(group => {

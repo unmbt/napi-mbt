@@ -88,66 +88,97 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t napi_mbt_host(void) {
   return out;
 }
 
-MOONBIT_FFI_EXPORT int32_t napi_mbt_file_stat(
-    const char *path, int64_t *size_out, int64_t *mtime_sec_out, int32_t *mtime_nsec_out) {
+#if defined(_WIN32)
+static void napi_mbt_filetime_to_unix(
+    FILETIME ft_in, int64_t *sec_out, int64_t *nsec_out) {
+  ULARGE_INTEGER ft;
+  ft.LowPart = ft_in.dwLowDateTime;
+  ft.HighPart = ft_in.dwHighDateTime;
+  uint64_t ticks = ft.QuadPart >= 116444736000000000ULL ? (ft.QuadPart - 116444736000000000ULL) : 0ULL;
+  *sec_out = (int64_t)(ticks / 10000000ULL);
+  *nsec_out = (int64_t)((ticks % 10000000ULL) * 100ULL);
+}
+#endif
+
+/* Returns: 0 = not found, 1 = regular file, 2 = directory,
+ *          3 = symlink / reparse point / special file, -1 = OS error. */
+MOONBIT_FFI_EXPORT int32_t napi_mbt_lstat_kind(const char *path) {
 #if defined(_WIN32)
   int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
   if (!length) return -1;
   wchar_t *wide = (wchar_t *)malloc((size_t)length * sizeof(wchar_t));
   if (!wide) return -1;
   MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, length);
-  WIN32_FILE_ATTRIBUTE_DATA data;
-  BOOL ok = GetFileAttributesExW(wide, GetFileExInfoStandard, &data);
-  if (!ok || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-    free(wide);
+  DWORD attrs = GetFileAttributesW(wide);
+  free(wide);
+  if (attrs == INVALID_FILE_ATTRIBUTES) {
+    DWORD err = GetLastError();
+    if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return 0;
     return -1;
   }
-  if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
-    /* Follow symlinks to read the resolved target file's actual size & mtime. */
-    HANDLE h = CreateFileW(
-        wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    free(wide);
-    if (h == INVALID_HANDLE_VALUE) return -1;
-    BY_HANDLE_FILE_INFORMATION info;
-    BOOL info_ok = GetFileInformationByHandle(h, &info);
-    CloseHandle(h);
-    if (!info_ok || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return -1;
-    ULARGE_INTEGER sz;
-    sz.LowPart = info.nFileSizeLow;
-    sz.HighPart = info.nFileSizeHigh;
-    *size_out = (int64_t)sz.QuadPart;
-    ULARGE_INTEGER ft;
-    ft.LowPart = info.ftLastWriteTime.dwLowDateTime;
-    ft.HighPart = info.ftLastWriteTime.dwHighDateTime;
-    uint64_t ticks = ft.QuadPart >= 116444736000000000ULL ? (ft.QuadPart - 116444736000000000ULL) : 0ULL;
-    *mtime_sec_out = (int64_t)(ticks / 10000000ULL);
-    *mtime_nsec_out = (int32_t)((ticks % 10000000ULL) * 100ULL);
-    return 0;
+  if (attrs & FILE_ATTRIBUTE_REPARSE_POINT) return 3;
+  if (attrs & FILE_ATTRIBUTE_DIRECTORY) return 2;
+  return 1;
+#else
+  struct stat st;
+  if (lstat(path, &st) != 0) {
+    if (errno == ENOENT || errno == ENOTDIR) return 0;
+    return -1;
   }
+  if (S_ISLNK(st.st_mode)) return 3;
+  if (S_ISREG(st.st_mode)) return 1;
+  if (S_ISDIR(st.st_mode)) return 2;
+  return 3;
+#endif
+}
+
+/* out[7]: [size, mtime_sec, mtime_nsec, ctime_sec, ctime_nsec, dev, ino] */
+MOONBIT_FFI_EXPORT int32_t napi_mbt_file_stat(const char *path, int64_t *out) {
+#if defined(_WIN32)
+  int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+  if (!length) return -1;
+  wchar_t *wide = (wchar_t *)malloc((size_t)length * sizeof(wchar_t));
+  if (!wide) return -1;
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, length);
+  HANDLE h = CreateFileW(
+      wide, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+      NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
   free(wide);
+  if (h == INVALID_HANDLE_VALUE) return -1;
+  if (GetFileType(h) != FILE_TYPE_DISK) {
+    CloseHandle(h);
+    return -1;
+  }
+  BY_HANDLE_FILE_INFORMATION info;
+  BOOL info_ok = GetFileInformationByHandle(h, &info);
+  CloseHandle(h);
+  if (!info_ok || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return -1;
   ULARGE_INTEGER sz;
-  sz.LowPart = data.nFileSizeLow;
-  sz.HighPart = data.nFileSizeHigh;
-  *size_out = (int64_t)sz.QuadPart;
-  ULARGE_INTEGER ft;
-  ft.LowPart = data.ftLastWriteTime.dwLowDateTime;
-  ft.HighPart = data.ftLastWriteTime.dwHighDateTime;
-  uint64_t ticks = ft.QuadPart >= 116444736000000000ULL ? (ft.QuadPart - 116444736000000000ULL) : 0ULL;
-  *mtime_sec_out = (int64_t)(ticks / 10000000ULL);
-  *mtime_nsec_out = (int32_t)((ticks % 10000000ULL) * 100ULL);
+  sz.LowPart = info.nFileSizeLow;
+  sz.HighPart = info.nFileSizeHigh;
+  out[0] = (int64_t)sz.QuadPart;
+  napi_mbt_filetime_to_unix(info.ftLastWriteTime, &out[1], &out[2]);
+  napi_mbt_filetime_to_unix(info.ftCreationTime, &out[3], &out[4]);
+  out[5] = (int64_t)(uint64_t)info.dwVolumeSerialNumber;
+  out[6] = (int64_t)(((uint64_t)info.nFileIndexHigh << 32) | (uint64_t)info.nFileIndexLow);
   return 0;
 #else
   struct stat st;
   if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return -1;
-  *size_out = (int64_t)st.st_size;
+  out[0] = (int64_t)st.st_size;
 #if defined(__APPLE__)
-  *mtime_sec_out = (int64_t)st.st_mtimespec.tv_sec;
-  *mtime_nsec_out = (int32_t)st.st_mtimespec.tv_nsec;
+  out[1] = (int64_t)st.st_mtimespec.tv_sec;
+  out[2] = (int64_t)st.st_mtimespec.tv_nsec;
+  out[3] = (int64_t)st.st_ctimespec.tv_sec;
+  out[4] = (int64_t)st.st_ctimespec.tv_nsec;
 #else
-  *mtime_sec_out = (int64_t)st.st_mtim.tv_sec;
-  *mtime_nsec_out = (int32_t)st.st_mtim.tv_nsec;
+  out[1] = (int64_t)st.st_mtim.tv_sec;
+  out[2] = (int64_t)st.st_mtim.tv_nsec;
+  out[3] = (int64_t)st.st_ctim.tv_sec;
+  out[4] = (int64_t)st.st_ctim.tv_nsec;
 #endif
+  out[5] = (int64_t)(uint64_t)st.st_dev;
+  out[6] = (int64_t)(uint64_t)st.st_ino;
   return 0;
 #endif
 }

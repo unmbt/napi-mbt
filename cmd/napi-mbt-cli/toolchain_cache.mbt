@@ -133,38 +133,47 @@ async fn build_toolchain(
   source_dir~ : String = ".",
 ) -> NativeToolchain {
   let path = dir + "/.napi-mbt/cache/toolchain.json"
-  if reuse && @fs.exists(path) {
-    let cached : NativeToolchain? = try {
-      guard @json.parse(read_text(path))
-        is {
-          "signature": signature,
-          "report": report,
-          "moon": String(moon),
-          "librarian": library,
-          ..
-        } else {
-        fail("Invalid toolchain cache")
-      }
-      if toolchain_signature(dir, builder, report, source_dir~) != signature {
-        None
-      } else {
-        let librarian = match library {
-          String(text) => Some(text)
-          Null => None
-          _ => fail("Invalid librarian")
+  if reuse {
+    match lstat_kind(path) {
+      None => ()
+      Some(Regular) => {
+        let cached : NativeToolchain? = try {
+          guard @json.parse(read_text(path))
+            is {
+              "signature": signature,
+              "report": report,
+              "moon": String(moon),
+              "librarian": library,
+              ..
+            } else {
+            fail("Invalid toolchain cache")
+          }
+          if toolchain_signature(dir, builder, report, source_dir~) != signature {
+            None
+          } else {
+            let librarian = match library {
+              String(text) => Some(text)
+              Null => None
+              _ => fail("Invalid librarian")
+            }
+            Some({ moon, librarian, workspace: "", report, })
+          }
+        } catch {
+          _ => None
         }
-        Some({ moon, librarian, workspace: "", report, })
+        if cached is Some(toolchain) {
+          return toolchain
+        }
       }
-    } catch {
-      _ => None
-    }
-    if cached is Some(toolchain) {
-      return toolchain
+      Some(_) => fail("Toolchain cache must be a regular file")
     }
   }
   let toolchain = detect_toolchain(dir, builder, source_dir~)
   errdefer @async.protect_from_cancel(() => toolchain.close())
   if reuse {
+    if lstat_kind(dir + "/.napi-mbt/cache") is Some(kind) && kind != Directory {
+      fail("Project cache must be a real directory")
+    }
     mkdirp(dir + "/.napi-mbt/cache")
     let signature = toolchain_signature(
       dir,
@@ -172,7 +181,7 @@ async fn build_toolchain(
       toolchain.report,
       source_dir~,
     )
-    write_json(path, {
+    let payload : Json = {
       "signature": signature,
       "report": toolchain.report,
       "moon": Json(toolchain.moon),
@@ -180,7 +189,12 @@ async fn build_toolchain(
         Some(path) => Json(path)
         None => Json::null()
       },
-    })
+    }
+    write_regular_atomic(
+      path,
+      payload.stringify(indent=2) + "\n",
+      "Toolchain cache",
+    )
   }
   toolchain
 }

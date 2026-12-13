@@ -330,3 +330,27 @@ test "config schema covers all supported features and matches root schema file" 
   )
   assert_eq(detect_artifact_target("unknown/file.node"), None)
 }
+
+///|
+test "lstat_kind, file_stat, and StatIndex prune handle regular, missing, and stale entries" {
+  assert_eq(lstat_kind("moon.pkg"), Some(Regular))
+  assert_eq(lstat_kind("."), Some(Directory))
+  assert_eq(lstat_kind("definitely-does-not-exist-napi-mbt-99999"), None)
+  let st = file_stat("moon.pkg")
+  assert_true(st is Some(_))
+  guard st is Some(info) else { fail("expected FileStat") }
+  assert_true(info.size > 0L)
+  assert_true(!info.ino.is_empty())
+  let idx : StatIndex = {
+    entries: Map([
+      ("keep.mbt", { stat: info, digest: "1:a", }),
+      ("removed.mbt", { stat: info, digest: "2:b", }),
+    ]),
+    now_sec: wall_time_sec(),
+    dirty: false,
+  }
+  idx.prune(Map([("keep.mbt", Json("1:a"))]))
+  assert_true(idx.dirty)
+  assert_true(idx.entries.contains("keep.mbt"))
+  assert_true(!idx.entries.contains("removed.mbt"))
+}

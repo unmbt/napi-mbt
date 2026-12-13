@@ -80,24 +80,34 @@ async fn prepare_posix_compiler(
   }
   let source = join_path(workspace, ".napi-mbt/cc.c")
   let driver = join_path(workspace, ".napi-mbt/cc")
+  for path in [source, driver] {
+    if lstat_kind(path) is Some(kind) && kind != Regular {
+      fail("Compiler wrapper must be a regular file")
+    }
+  }
   let archiver = @env.get_env_var("MOON_AR").unwrap_or(
     command(compiler, ["-print-prog-name=ar"], workspace).trim().to_owned(),
   )
   let archive_path = resolve_compiler(archiver, workspace)
   let archive_link = join_path(workspace, ".napi-mbt/ar")
-  if @fs.exists(archive_link) &&
-    @fs.realpath(archive_link) != @fs.realpath(archive_path) {
-    @fs.remove(archive_link)
-  }
-  if !@fs.exists(archive_link) {
-    @fs.symlink(archive_link, target=archive_path)
+  match lstat_kind(archive_link) {
+    None => @fs.symlink(archive_link, target=archive_path)
+    Some(SymLink) =>
+      if !@fs.exists(archive_link) ||
+        @fs.realpath(archive_link) != @fs.realpath(archive_path) {
+        @fs.remove(archive_link)
+        @fs.symlink(archive_link, target=archive_path)
+      }
+    Some(_) => fail("Archiver wrapper link must be a symlink")
   }
   let compiler_literal = Json(compiler).stringify()
   let contents = "#include <unistd.h>\n#include <stdlib.h>\n#include <stdio.h>\nint main(int argc, char **argv) {\n  char **args = calloc((size_t)argc + 2, sizeof(char *));\n  if (!args) return 127;\n  args[0] = " +
     compiler_literal +
     ";\n  for (int i = 1; i < argc; i++) args[i] = argv[i];\n  args[argc] = \"-fPIC\";\n  execv(args[0], args);\n  perror(\"napi-mbt native compiler\");\n  free(args);\n  return 127;\n}\n"
-  if !@fs.exists(driver) || !@fs.exists(source) || read_text(source) != contents {
-    write_text_file(source, contents)
+  if lstat_kind(driver) != Some(Regular) ||
+    lstat_kind(source) != Some(Regular) ||
+    read_text(source) != contents {
+    write_regular_atomic(source, contents, "Compiler wrapper source")
     ignore(command(compiler, [source, "-o", driver], workspace))
   }
   let path = join_path(source_path(workspace, source_dir), "moon.pkg")

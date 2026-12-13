@@ -10,18 +10,65 @@ extern "c" fn lock_file_raw(path : Bytes, status : Ref[Int32]) -> BuildLock = "n
 extern "c" fn BuildLock::close(lock : BuildLock) -> Unit = "napi_mbt_unlock_file"
 
 ///|
+#borrow(path)
+extern "c" fn lstat_kind_raw(path : Bytes) -> Int32 = "napi_mbt_lstat_kind"
+
+///|
+fn lstat_kind(path : String) -> @fs.FileKind? raise {
+  match lstat_kind_raw(@utf8.encode(path)) {
+    0 => None
+    1 => Some(Regular)
+    2 => Some(Directory)
+    3 => Some(SymLink)
+    _ => fail("Cannot inspect filesystem entry: \{path}")
+  }
+}
+
+///|
+async fn write_regular_atomic(
+  path : String,
+  content : String,
+  label : String,
+) -> Unit {
+  if lstat_kind(path) is Some(kind) && kind != Regular {
+    fail("\{label} must be a regular file")
+  }
+  if parent_dir(path) is Some(parent) {
+    mkdirp(parent)
+  }
+  let tmp = path + ".tmp.\{@env.now()}"
+  if lstat_kind(tmp) is Some(kind) {
+    if kind != Regular {
+      fail("\{label} temp file must be a regular file")
+    }
+    @fs.remove(tmp)
+  }
+  errdefer @async.protect_from_cancel(() => {
+    if (lstat_kind(tmp) catch { _ => None }) is Some(Regular) {
+      @fs.remove(tmp) catch {
+        _ => ()
+      }
+    }
+  })
+  write_text_file(tmp, content)
+  if lstat_kind(path) is Some(kind) && kind != Regular {
+    fail("\{label} must be a regular file")
+  }
+  @fs.rename(tmp, path, replace=true)
+}
+
+///|
 async fn project_lock(dir : String) -> BuildLock {
   let storage = dir + "/.napi-mbt"
-  if @fs.exists(storage) && @fs.kind(storage, follow_symlink=false) != Directory {
+  if lstat_kind(storage) is Some(kind) && kind != Directory {
     fail("Project .napi-mbt must be a real directory")
   }
   mkdirp(storage)
-  if @fs.exists(storage + "/cache") &&
-    @fs.kind(storage + "/cache", follow_symlink=false) != Directory {
+  if lstat_kind(storage + "/cache") is Some(kind) && kind != Directory {
     fail("Project cache must be a real directory")
   }
   let path = storage + "/cache.lock"
-  if @fs.exists(path) && @fs.kind(path, follow_symlink=false) != Regular {
+  if lstat_kind(path) is Some(kind) && kind != Regular {
     fail("Build lock must be a regular file")
   }
   let status = Ref(0)
@@ -99,13 +146,8 @@ fn is_generated_output_path(
 }
 
 ///|
-#borrow(path, size_out, mtime_sec_out, mtime_nsec_out)
-extern "c" fn file_stat_raw(
-  path : Bytes,
-  size_out : Ref[Int64],
-  mtime_sec_out : Ref[Int64],
-  mtime_nsec_out : Ref[Int32],
-) -> Int32 = "napi_mbt_file_stat"
+#borrow(path, out)
+extern "c" fn file_stat_raw(path : Bytes, out : FixedArray[Int64]) -> Int32 = "napi_mbt_file_stat"
 
 ///|
 extern "c" fn wall_time_sec() -> Int64 = "napi_mbt_wall_time_sec"
@@ -116,18 +158,24 @@ priv struct FileStat {
   size : Int64
   mtime_sec : Int64
   mtime_nsec : Int32
+  ctime_sec : Int64
+  ctime_nsec : Int32
+  dev : String
+  ino : String
 }
 
 ///|
 fn file_stat(path : String) -> FileStat? {
-  let size = Ref(0L)
-  let mtime_sec = Ref(0L)
-  let mtime_nsec = Ref(0)
-  if file_stat_raw(@utf8.encode(path), size, mtime_sec, mtime_nsec) == 0 {
+  let out : FixedArray[Int64] = FixedArray::make(7, 0L)
+  if file_stat_raw(@utf8.encode(path), out) == 0 {
     Some({
-      size: size.val,
-      mtime_sec: mtime_sec.val,
-      mtime_nsec: mtime_nsec.val,
+      size: out[0],
+      mtime_sec: out[1],
+      mtime_nsec: out[2].to_int(),
+      ctime_sec: out[3],
+      ctime_nsec: out[4].to_int(),
+      dev: out[5].reinterpret_as_uint64().to_string(radix=16),
+      ino: out[6].reinterpret_as_uint64().to_string(radix=16),
     })
   } else {
     None
@@ -151,33 +199,64 @@ struct StatIndex {
 async fn StatIndex::load(path : String) -> StatIndex {
   let entries : Map[String, StatEntry] = Map([])
   let now_sec = wall_time_sec()
-  if @fs.exists(path) {
-    try {
-      let obj = read_object(path, required=true)
-      for key, value in obj {
-        if value
-          is {
-            "s": Number(sz, ..),
-            "m": Number(ms, ..),
-            "n": Number(mn, ..),
-            "d": String(digest),
-            ..
-          } {
-          entries[key] = {
-            stat: {
-              size: sz.to_int64(),
-              mtime_sec: ms.to_int64(),
-              mtime_nsec: mn.to_int(),
-            },
-            digest,
+  let mut dirty = false
+  match lstat_kind(path) {
+    None => ()
+    Some(Regular) =>
+      try {
+        let obj = read_object(path, required=true)
+        for key, value in obj {
+          if value
+            is {
+              "s": Number(sz, ..),
+              "m": Number(ms, ..),
+              "n": Number(mn, ..),
+              "cs": Number(cs, ..),
+              "cn": Number(cn, ..),
+              "dv": String(dev),
+              "in": String(ino),
+              "d": String(digest),
+              ..
+            } {
+            entries[key] = {
+              stat: {
+                size: sz.to_int64(),
+                mtime_sec: ms.to_int64(),
+                mtime_nsec: mn.to_int(),
+                ctime_sec: cs.to_int64(),
+                ctime_nsec: cn.to_int(),
+                dev,
+                ino,
+              },
+              digest,
+            }
+          } else {
+            dirty = true
           }
         }
+      } catch {
+        _ => {
+          entries.clear()
+          dirty = true
+        }
       }
-    } catch {
-      _ => entries.clear()
+    Some(_) => fail("Build cache stat index must be a regular file")
+  }
+  { entries, now_sec, dirty, }
+}
+
+///|
+fn StatIndex::prune(self : StatIndex, keep : Map[String, Json]) -> Unit {
+  let stale : Array[String] = []
+  for key, _ in self.entries {
+    if !keep.contains(key) {
+      stale.push(key)
     }
   }
-  { entries, now_sec, dirty: false, }
+  for key in stale {
+    self.entries.remove(key)
+    self.dirty = true
+  }
 }
 
 ///|
@@ -191,13 +270,18 @@ async fn StatIndex::save(self : StatIndex, path : String) -> Unit {
       "s": entry.stat.size.to_double(),
       "m": entry.stat.mtime_sec.to_double(),
       "n": entry.stat.mtime_nsec.to_double(),
+      "cs": entry.stat.ctime_sec.to_double(),
+      "cn": entry.stat.ctime_nsec.to_double(),
+      "dv": entry.stat.dev,
+      "in": entry.stat.ino,
       "d": entry.digest,
     }
   }
-  if parent_dir(path) is Some(parent) {
-    mkdirp(parent)
-  }
-  write_json(path, Json(out))
+  write_regular_atomic(
+    path,
+    Json(out).stringify(indent=2) + "\n",
+    "Build cache stat index",
+  )
   self.dirty = false
 }
 
@@ -209,19 +293,29 @@ async fn StatIndex::digest_file(
 ) -> String {
   match file_stat(full_path) {
     Some(st) => {
-      let stable = st.mtime_sec + 2L < self.now_sec
+      let stable = st.mtime_sec < self.now_sec - 2L &&
+        st.ctime_sec < self.now_sec - 2L
       if stable {
         if self.entries.get(key) is Some(cached) && cached.stat == st {
           return cached.digest
         }
       }
       let digest = content_digest(@fs.read_binary(full_path))
-      if stable {
-        self.entries[key] = { stat: st, digest, }
-        self.dirty = true
-      } else if self.entries.contains(key) {
-        self.entries.remove(key)
-        self.dirty = true
+      // Re-stat after reading to avoid caching (old_stat, new_digest) on
+      // concurrent modification, and check against current wall clock.
+      let now_after = wall_time_sec()
+      match file_stat(full_path) {
+        Some(st_after) if st_after == st &&
+          st.mtime_sec < now_after - 2L &&
+          st.ctime_sec < now_after - 2L => {
+          self.entries[key] = { stat: st, digest, }
+          self.dirty = true
+        }
+        _ =>
+          if self.entries.contains(key) {
+            self.entries.remove(key)
+            self.dirty = true
+          }
       }
       digest
     }
@@ -258,8 +352,10 @@ fn digest_byte_size(digest : String) -> Int64? {
 
 ///|
 async fn validate_cache_metadata(metadata : String) -> Map[String, Json]? {
-  if !@fs.exists(metadata) {
-    return None
+  match lstat_kind(metadata) {
+    None => return None
+    Some(Regular) => ()
+    Some(_) => fail("Build cache metadata must be a regular file")
   }
   try {
     let value = read_object(metadata, required=true)
@@ -286,6 +382,7 @@ async fn input_snapshot(
   excluded : Array[String],
   conf? : Config,
   stat_index? : StatIndex,
+  trust_user_files~ : Bool = true,
 ) -> Json {
   let (out_dir, source_dir) = match conf {
     Some(c) => (c.out_dir, c.source_dir)
@@ -350,8 +447,9 @@ async fn input_snapshot(
         )
       } else {
         let digest = match stat_index {
-          Some(index) => index.digest_file(key, full)
-          None => content_digest(@fs.read_binary(full))
+          Some(index) if trust_user_files || mooncakes_depth > 0 =>
+            index.digest_file(key, full)
+          _ => content_digest(@fs.read_binary(full))
         }
         files[key] = Json(digest)
       }
@@ -359,6 +457,26 @@ async fn input_snapshot(
   }
   walk(dir, "", [], 0, None, None)
   Json(files)
+}
+
+///|
+async fn remove_regular_under(root : String, key : String) -> Unit {
+  let parts = key.split("/").to_array()
+  let mut cursor = root
+  for i in 0..<(parts.length() - 1) {
+    cursor = join_path(cursor, parts[i].to_owned())
+    match lstat_kind(cursor) {
+      None => return
+      Some(Directory) => ()
+      Some(_) => fail("Unexpected non-directory in build cache: " + key)
+    }
+  }
+  let leaf = join_path(root, key)
+  match lstat_kind(leaf) {
+    None => ()
+    Some(Regular) => @fs.remove(leaf)
+    Some(_) => fail("Unexpected non-file in build cache: " + key)
+  }
 }
 
 ///|
@@ -375,8 +493,10 @@ async fn sync_cache_tree(
   let previous = match validate_cache_metadata(metadata) {
     Some(value) => value
     None => {
-      if @fs.exists(destination) {
-        @fs.remove(destination, recursive=true)
+      match lstat_kind(destination) {
+        None => ()
+        Some(Directory) => @fs.remove(destination, recursive=true)
+        Some(_) => fail("Build cache must contain real directories")
       }
       Map([])
     }
@@ -388,10 +508,7 @@ async fn sync_cache_tree(
   for key, _ in previous {
     let src_key = join_path(source, key)
     if !@fs.exists(src_key) || @fs.kind(src_key) == Directory {
-      let obsolete = join_path(destination, key)
-      if @fs.exists(obsolete) {
-        @fs.remove(obsolete)
-      }
+      remove_regular_under(destination, key)
       if key.has_suffix(".h") || key.has_suffix(".hpp") {
         invalidate_native.val = true
       }
@@ -408,8 +525,7 @@ async fn sync_cache_tree(
     } else {
       join_path(source, relative)
     }
-    if @fs.exists(dst_dir) &&
-      @fs.kind(dst_dir, follow_symlink=false) != Directory {
+    if lstat_kind(dst_dir) is Some(kind) && kind != Directory {
       fail("Unexpected directory link in build cache")
     }
     mkdirp(dst_dir)
@@ -423,11 +539,10 @@ async fn sync_cache_tree(
         let bytes = @fs.read_binary(src)
         let digest = content_digest(bytes)
         current[key] = Json(digest)
-        if @fs.exists(dst) && @fs.kind(dst, follow_symlink=false) == Directory {
-          @fs.remove(dst, recursive=true)
-        }
-        if @fs.exists(dst) && @fs.kind(dst, follow_symlink=false) != Regular {
-          fail("Unexpected non-file in build cache: " + key)
+        match lstat_kind(dst) {
+          Some(Directory) => @fs.remove(dst, recursive=true)
+          Some(Regular) | None => ()
+          Some(_) => fail("Unexpected non-file in build cache: " + key)
         }
         let prev_matches = previous.get(key) == Some(Json(digest))
         if !prev_matches && (key.has_suffix(".h") || key.has_suffix(".hpp")) {
@@ -452,16 +567,25 @@ async fn sync_cache_tree(
   }
   sync("")
   let build_dir = join_path(destination, "_build")
-  if invalidate_native.val && @fs.exists(build_dir) {
-    @fs.remove(build_dir, recursive=true)
-  }
-  for key, _ in previous {
-    let obsolete = join_path(destination, key)
-    if !current.contains(key) && @fs.exists(obsolete) {
-      @fs.remove(obsolete)
+  if invalidate_native.val {
+    match lstat_kind(build_dir) {
+      None => ()
+      Some(Directory) => @fs.remove(build_dir, recursive=true)
+      Some(_) => fail("Build cache _build must be a real directory")
     }
   }
-  write_json(metadata, Json(current))
+  for key, _ in previous {
+    let src_key = join_path(source, key)
+    if !current.contains(key) &&
+      (!@fs.exists(src_key) || @fs.kind(src_key) != Directory) {
+      remove_regular_under(destination, key)
+    }
+  }
+  write_regular_atomic(
+    metadata,
+    Json(current).stringify(indent=2) + "\n",
+    "Build cache metadata",
+  )
 }
 
 ///|
@@ -605,11 +729,18 @@ async fn clean_cache(directory : String) -> Unit {
   let lock = project_lock(dir)
   defer lock.close()
   let path = dir + "/.napi-mbt/cache"
-  if @fs.exists(path) {
-    if @fs.kind(path, follow_symlink=false) != Directory {
+  if lstat_kind(path) is Some(kind) {
+    if kind != Directory {
       fail("Cache must be a real directory")
     }
     @fs.remove(path, recursive=true)
+  }
+  let stat_index = dir + "/.napi-mbt/stat-index.json"
+  if lstat_kind(stat_index) is Some(kind) {
+    if kind != Regular {
+      fail("Build cache stat index must be a regular file")
+    }
+    @fs.remove(stat_index)
   }
   println("[napi-mbt] removed current project's build cache")
 }
