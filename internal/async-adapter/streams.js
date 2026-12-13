@@ -58,7 +58,7 @@
     chain = result.catch(() => {});
     return result;
   };
-  return {
+  const out = {
     [Symbol.asyncIterator]() {
       if (mode !== null) throw new TypeError('Stream already has a consumption chain');
       mode = 'iterator'; return this;
@@ -98,4 +98,8 @@
       }, {highWaterMark: 0});
     }
   };
+  if (typeof Symbol === 'function' && typeof Symbol.asyncDispose === 'symbol') {
+    out[Symbol.asyncDispose] = () => finish().then(() => {});
+  }
+  return out;
 })

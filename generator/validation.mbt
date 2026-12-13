@@ -75,9 +75,14 @@ fn validate_ir(source : ParsedSource, napi_version : Int32) -> Unit raise {
         if napi_version < 3 {
           fail("\{location}: classes require N-API 3")
         }
-        guard source.classes.get(id) is Some(cls) &&
-          cls.type_name == name &&
-          cls.name == js_name else {
+        guard source.classes.get(id) is Some(cls) else {
+          fail("\{location}: unresolved class type \{name}")
+        }
+        let expected_js = match cls.ns {
+          Some(ns) => ns + "." + cls.name
+          None => cls.name
+        }
+        guard cls.type_name == name && expected_js == js_name else {
           fail("\{location}: unresolved class type \{name}")
         }
       }
@@ -155,12 +160,22 @@ fn validate_ir(source : ParsedSource, napi_version : Int32) -> Unit raise {
         )
       }
     }
-    if !valid_export(item.export_name) || adapters.contains(item.export_name) {
+    if item.as_result &&
+      item.binding
+      is (ConstructorBinding(_)
+      | GetterBinding(_)
+      | SetterBinding(_)
+      | FinalizerBinding(_)) {
+      fail(
+        "\{location}: @napi result is not supported on constructors, accessors, or finalizers",
+      )
+    }
+    if !valid_export(item.export_name) || adapters.contains(item.adapter_id()) {
       fail(
         "\{location}: duplicate or invalid generated adapter: \{item.export_name}",
       )
     }
-    adapters[item.export_name] = true
+    adapters[item.adapter_id()] = true
     let names : Map[String, Bool] = Map([])
     for p in item.parameters {
       if !valid_identifier(p.name) || names.contains(p.name) {
@@ -173,21 +188,31 @@ fn validate_ir(source : ParsedSource, napi_version : Int32) -> Unit raise {
   }
   let class_names : Map[String, Bool] = Map([])
   for id, cls in source.classes {
+    let scoped = match cls.ns {
+      Some(ns) => ns + "." + cls.name
+      None => cls.name
+    }
     if cls.id != id ||
       !valid_export(cls.name) ||
       !valid_identifier(cls.type_name) ||
-      class_names.contains(cls.name) ||
+      class_names.contains(scoped) ||
       definitions.contains(cls.name) {
       fail("Invalid or conflicting class IR: \{cls.name}")
     }
-    class_names[cls.name] = true
-    guard cls.construct.binding is ConstructorBinding(binding_id) &&
-      binding_id == id &&
-      cls.construct.return_type is ClassType(name, js_name, return_id) &&
-      name == cls.type_name &&
-      js_name == cls.name &&
-      return_id == id else {
-      fail("Invalid constructor IR: \{cls.name}")
+    class_names[scoped] = true
+    if cls.construct is Some(construct) {
+      let expected_js = match cls.ns {
+        Some(ns) => ns + "." + cls.name
+        None => cls.name
+      }
+      guard construct.binding is ConstructorBinding(binding_id) &&
+        binding_id == id &&
+        construct.return_type is ClassType(name, js_name, return_id) &&
+        name == cls.type_name &&
+        js_name == expected_js &&
+        return_id == id else {
+        fail("Invalid constructor IR: \{cls.name}")
+      }
     }
     let members : Map[String, Bool] = Map([])
     for entry in cls.members {

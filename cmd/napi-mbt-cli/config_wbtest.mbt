@@ -249,3 +249,84 @@ test "outDir and sourceDir validation rejects unsafe paths" {
   assert_eq(parent_dir("C:/addon"), None)
   assert_eq(parent_dir("C:/addon/sub"), Some("C:/addon"))
 }
+
+///|
+test "config schema covers all supported features and matches root schema file" {
+  let schema = config_schema()
+  guard schema
+    is {
+      "properties": {
+        "features": { "items": { "enum": Array(schema_features), .. }, .. },
+        "targets": { "items": { "enum": Array(schema_targets), .. }, .. },
+        ..
+      },
+      ..
+    } else {
+    fail("Schema missing features or targets enum")
+  }
+  let feature_names = schema_features.map(v => {
+    guard v is String(s) else { fail("Feature name must be string") }
+    s
+  })
+  for
+    name in [
+      "date", "set", "iterator", "symbol", "promise", "bigint", "buffer", "async",
+      "streams", "typed_tsfn",
+    ] {
+    assert_true(
+      feature_names.contains(name),
+      msg="Missing feature in schema: \{name}",
+    )
+    ignore(feature_version(name))
+  }
+  let target_names = schema_targets.map(v => {
+    guard v is String(s) else { fail("Target name must be string") }
+    s
+  })
+  assert_true(target_names.contains("win32-arm64-msvc"))
+  assert_eq(
+    detect_artifact_target("artifacts-win32-x64-msvc/napi_mbt.node"),
+    Some("win32-x64-msvc"),
+  )
+  assert_eq(
+    detect_artifact_target("win32-arm64-msvc/napi_mbt.node"),
+    Some("win32-arm64-msvc"),
+  )
+  assert_eq(
+    detect_artifact_target("napi_mbt.linux-x64-gnu.node"),
+    Some("linux-x64-gnu"),
+  )
+  // Leaf filename takes precedence over parent directory name
+  assert_eq(
+    detect_artifact_target("darwin-x64/napi_mbt.darwin-arm64.node"),
+    Some("darwin-arm64"),
+  )
+  // Ambiguous ancestor directories fail
+  assert_true(
+    try {
+      ignore(detect_artifact_target("darwin-x64/darwin-arm64/napi_mbt.node"))
+      false
+    } catch {
+      _ => true
+    },
+  )
+  // Byte-swapped FAT_CIGAM magic must be rejected for darwin-universal
+  let bad_fat = Bytes::makei(64, i => {
+    match i {
+      0 => b'\xbe'
+      1 => b'\xba'
+      2 => b'\xfe'
+      3 => b'\xca'
+      _ => b'\x00'
+    }
+  })
+  assert_true(
+    try {
+      validate_artifact(bad_fat, "darwin-universal")
+      false
+    } catch {
+      _ => true
+    },
+  )
+  assert_eq(detect_artifact_target("unknown/file.node"), None)
+}

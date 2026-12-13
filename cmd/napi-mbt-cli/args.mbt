@@ -147,6 +147,23 @@ fn cli_command() -> @argparse.Command {
           ),
         ],
       ),
+      Command(
+        "artifacts",
+        about="Collect and validate downloaded CI .node artifacts into artifacts/<target>/",
+        positionals=[directory],
+        options=[
+          OptionArg(
+            "from",
+            long="from",
+            about="Directory containing downloaded CI artifacts (default: artifacts)",
+          ),
+          OptionArg(
+            "output-dir",
+            long="output-dir",
+            about="Destination artifact directory (default: artifacts)",
+          ),
+        ],
+      ),
       Command("targets", about="List supported targets"),
     ],
   )
@@ -166,7 +183,7 @@ fn parse_cli(argv : Array[String]) -> Array[String] raise {
   for
     option in [
       "name", "target", "output-dir", "runtime", "out-dir", "source-dir", "x64",
-      "arm64", "output",
+      "arm64", "output", "from",
     ] {
     if values.values.get(option) is Some([value, ..]) {
       normalized.push("--" + option)

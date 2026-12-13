@@ -23,14 +23,33 @@
       ],
       "default": "auto"
     },
+    "runtime": {
+      "enum": [
+        "vendored",
+        "package"
+      ],
+      "default": "vendored"
+    },
+    "outDir": {
+      "type": "string",
+      "minLength": 1,
+      "default": "."
+    },
+    "sourceDir": {
+      "type": "string",
+      "minLength": 1,
+      "default": "."
+    },
     "targets": {
       "type": "array",
       "uniqueItems": true,
       "items": {
         "enum": [
           "win32-x64-msvc",
+          "win32-arm64-msvc",
           "darwin-x64",
           "darwin-arm64",
+          "darwin-universal",
           "linux-x64-gnu",
           "linux-arm64-gnu",
           "linux-x64-musl",
@@ -43,6 +62,10 @@
       "uniqueItems": true,
       "items": {
         "enum": [
+          "date",
+          "set",
+          "iterator",
+          "symbol",
           "promise",
           "threadsafe_function",
           "bigint",
@@ -146,6 +169,10 @@
         }
       }
     },
+    "moduleExports": {
+      "type": "string",
+      "minLength": 1
+    },
     "workerTasks": {
       "type": "array",
       "uniqueItems": true,
@@ -203,6 +230,90 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "required": [
+          "features"
+        ],
+        "properties": {
+          "features": {
+            "contains": {
+              "const": "date"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "napiVersion": {
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "features"
+        ],
+        "properties": {
+          "features": {
+            "contains": {
+              "const": "set"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "napiVersion": {
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "features"
+        ],
+        "properties": {
+          "features": {
+            "contains": {
+              "const": "iterator"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "napiVersion": {
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "features"
+        ],
+        "properties": {
+          "features": {
+            "contains": {
+              "const": "symbol"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "napiVersion": {
+            "minimum": 1
+          }
+        }
+      }
+    },
     {
       "if": {
         "required": [

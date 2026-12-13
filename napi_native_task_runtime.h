@@ -20,6 +20,10 @@ static void napi_mbt_task_cancel_store(napi_mbt_task_atomic *v) { atomic_store(v
 static int napi_mbt_task_cancel_load(napi_mbt_task_atomic *v) { return atomic_load(v); }
 #endif
 
+extern int napi_mbt_enter(napi_env, void **);
+extern void napi_mbt_leave(void *);
+typedef void (*napi_mbt_task_wake_fn)(napi_env env, int32_t token);
+
 struct napi_mbt_task_context {
     /* Only cancellation is shared. Execute owns the output until complete runs.
      * The work queue publishes that output to complete. All other state and
@@ -33,6 +37,8 @@ struct napi_mbt_task_context {
     napi_async_work work;
     napi_async_cleanup_hook_handle cleanup;
     napi_mbt_task_function execute;
+    napi_mbt_task_wake_fn wake_fn;
+    int32_t wake_token;
     int refs, done, closing;
 };
 typedef struct { napi_mbt_task_context *context; } napi_mbt_task_handle;
@@ -79,7 +85,7 @@ static void napi_mbt_task_finalize(void *data) {
     napi_mbt_task_handle *handle = data;
     napi_mbt_task_context *c = handle->context;
     handle->context = NULL;
-    if (c) { napi_mbt_task_cancel(c); napi_mbt_task_release(c); }
+    if (c) { c->wake_fn = NULL; c->wake_token = 0; napi_mbt_task_cancel(c); napi_mbt_task_release(c); }
 }
 static void napi_mbt_task_execute(napi_env env, void *data) {
     (void)env;
@@ -94,15 +100,29 @@ static void napi_mbt_task_complete(napi_env env, napi_status status, void *data)
     c->work = NULL;
     napi_async_cleanup_hook_handle cleanup = c->cleanup;
     c->cleanup = NULL;
-    /* No JS is invoked, including during teardown. Keep the cleanup hook until
-     * the actual worker has exited, even after the caller has been cancelled. */
+    napi_mbt_task_wake_fn wake_fn = c->wake_fn;
+    int32_t wake_token = c->wake_token;
+    c->wake_fn = NULL;
+    c->wake_token = 0;
+    /* Keep the cleanup hook until the actual worker has exited, even after the
+     * caller has been cancelled. Wake any waiting coroutine on the JS thread
+     * only while the environment is still active. */
     if (cleanup) (void)napi_remove_async_cleanup_hook(cleanup);
+    if (wake_fn && !c->closing) {
+        void *previous = NULL;
+        if (napi_mbt_enter(env, &previous) == napi_ok) {
+            wake_fn(env, wake_token);
+            napi_mbt_leave(previous);
+        }
+    }
     napi_mbt_task_release(c);
 }
 static void napi_mbt_task_cleanup(napi_async_cleanup_hook_handle hook, void *data) {
     napi_mbt_task_context *c = data;
     c->cleanup = hook;
     c->closing = 1;
+    c->wake_fn = NULL;
+    c->wake_token = 0;
     napi_mbt_task_cancel(c);
 }
 
@@ -144,6 +164,17 @@ MOONBIT_FFI_EXPORT napi_mbt_task_handle *napi_mbt_native_start(
     return handle;
 }
 MOONBIT_FFI_EXPORT void napi_mbt_native_close(napi_mbt_task_handle *handle) { napi_mbt_task_finalize(handle); }
+MOONBIT_FFI_EXPORT void napi_mbt_native_set_wake(
+    napi_mbt_task_handle *handle, int32_t token, napi_mbt_task_wake_fn wake_fn) {
+    napi_mbt_task_context *c = handle ? handle->context : NULL;
+    if (!c || c->closing) return;
+    if (c->done) {
+        if (wake_fn) wake_fn(c->env, token);
+        return;
+    }
+    c->wake_token = token;
+    c->wake_fn = wake_fn;
+}
 MOONBIT_FFI_EXPORT int32_t napi_mbt_native_status(napi_mbt_task_handle *handle) {
     napi_mbt_task_context *c = handle->context;
     if (!c || c->closing) return 3;

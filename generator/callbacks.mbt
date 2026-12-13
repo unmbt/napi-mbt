@@ -1,45 +1,4 @@
 ///|
-fn matching_paren(text : String) -> Int32 {
-  let mut depth = 0
-  for i, c in text {
-    if c == '(' {
-      depth += 1
-    }
-    if c == ')' {
-      depth -= 1
-      if depth == 0 {
-        return i
-      }
-    }
-  }
-  -1
-}
-
-///|
-fn split_type_arguments(text : String) -> Array[String] {
-  if text.is_empty() {
-    return []
-  }
-  let result = []
-  let mut depth = 0
-  let mut start = 0
-  for i, c in text {
-    if c == '(' || c == '[' {
-      depth += 1
-    }
-    if c == ')' || c == ']' {
-      depth -= 1
-    }
-    if c == ',' && depth == 0 {
-      result.push(text[start:i].to_owned())
-      start = i + 1
-    }
-  }
-  result.push(text[start:].to_owned())
-  result
-}
-
-///|
 fn callback_conversion(
   params : Array[ValueType],
   ret : ValueType,

@@ -480,21 +480,36 @@ pub fn EmbeddedLoop::step(self : EmbeddedLoop) -> Int raise {
     }
     self.evloop.handle_timers()
     @coroutine.reschedule()
-    @coroutine.all_coroutines().length()
+    let mut budget = 63
+    while budget > 0 && @coroutine.has_immediately_ready_task() {
+      @coroutine.reschedule()
+      budget -= 1
+    }
+    @coroutine.all_coroutines().length() + self.evloop.running_workers.length()
   })
 }
 
 ///|
-/// -1 means idle (0 coroutines); -3 means waiting on OS I/O via uv_async_t without
-/// polling timer; >= 0 means exact timer deadline in ms.
+pub fn EmbeddedLoop::is_closed(self : EmbeddedLoop) -> Bool {
+  self.closed
+}
+
+///|
+/// -1 means idle (0 coroutines and 0 running workers); -3 means waiting on OS I/O
+/// via uv_async_t without polling timer (when wakeup waiter is active); >= 0 means
+/// exact timer deadline in ms.
 pub fn EmbeddedLoop::next_wake(self : EmbeddedLoop) -> Int raise {
   self.activate(() => {
-    if @coroutine.all_coroutines().is_empty() { return -1 }
+    if @coroutine.all_coroutines().is_empty() &&
+      self.evloop.running_workers.is_empty() {
+      return -1
+    }
     let timeout = self.evloop.get_next_timeout()
-    if !self.waiter.is_null() {
-      if timeout < 0 { -3 } else { timeout }
-    } else if self.evloop.blocked_tasks > 0 {
+    if self.waiter.is_null() {
+      // Fallback when event waiter thread is unavailable so blocked I/O cannot deadlock.
       if timeout < 0 { 2 } else { @cmp.minimum(timeout, 2) }
+    } else if timeout < 0 {
+      -3
     } else {
       timeout
     }

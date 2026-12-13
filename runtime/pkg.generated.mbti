@@ -110,7 +110,11 @@ pub fn napi_failure(Int32, NapiErrorKind, String, String) -> NapiError
 
 pub fn napi_field_get(NapiEnv, NapiValue, String, Bool) -> NapiValue raise NapiError
 
+pub fn napi_field_get_static(NapiEnv, NapiValue, Bytes, Bool) -> NapiValue raise NapiError
+
 pub fn napi_field_set(NapiEnv, NapiValue, String, NapiValue) -> Unit raise NapiError
+
+pub fn napi_field_set_static(NapiEnv, NapiValue, Bytes, NapiValue) -> Unit raise NapiError
 
 pub fn[T : FromNapiValue] napi_from_value(NapiEnv, NapiValue) -> T raise
 
@@ -133,6 +137,8 @@ pub fn napi_module_file_name(NapiEnv) -> String raise NapiError
 pub fn napi_null(NapiEnv) -> NapiValue raise NapiError
 
 pub fn napi_object_freeze(NapiEnv, NapiValue) -> Unit raise NapiError
+
+pub fn napi_object_from_fields(NapiEnv, FixedArray[Bytes], FixedArray[NapiValue]) -> NapiValue raise NapiError
 
 pub fn napi_object_keys(NapiEnv, NapiValue) -> Array[String] raise NapiError
 
@@ -284,8 +290,15 @@ pub impl ToNapiValue for NapiArrayBuffer
 pub struct NapiBigInt64Array {
   // private fields
 }
+pub fn NapiBigInt64Array::as_fixed_array(Self) -> FixedArray[Int64]
+#alias("_[_]")
+pub fn NapiBigInt64Array::at(Self, Int32) -> Int64
+pub fn NapiBigInt64Array::from_fixed_array(FixedArray[Int64]) -> Self
+pub fn NapiBigInt64Array::iter(Self) -> Iter[Int64]
 pub fn NapiBigInt64Array::length(Self) -> Int32
 pub fn NapiBigInt64Array::new(Array[Int64]) -> Self
+#alias("_[_]=_")
+pub fn NapiBigInt64Array::set(Self, Int32, Int64) -> Unit
 pub fn NapiBigInt64Array::to_array(Self) -> Array[Int64]
 pub impl FromNapiValue for NapiBigInt64Array
 pub impl ToNapiValue for NapiBigInt64Array
@@ -293,8 +306,15 @@ pub impl ToNapiValue for NapiBigInt64Array
 pub struct NapiBigUint64Array {
   // private fields
 }
+pub fn NapiBigUint64Array::as_fixed_array(Self) -> FixedArray[UInt64]
+#alias("_[_]")
+pub fn NapiBigUint64Array::at(Self, Int32) -> UInt64
+pub fn NapiBigUint64Array::from_fixed_array(FixedArray[UInt64]) -> Self
+pub fn NapiBigUint64Array::iter(Self) -> Iter[UInt64]
 pub fn NapiBigUint64Array::length(Self) -> Int32
 pub fn NapiBigUint64Array::new(Array[UInt64]) -> Self
+#alias("_[_]=_")
+pub fn NapiBigUint64Array::set(Self, Int32, UInt64) -> Unit
 pub fn NapiBigUint64Array::to_array(Self) -> Array[UInt64]
 pub impl FromNapiValue for NapiBigUint64Array
 pub impl ToNapiValue for NapiBigUint64Array
@@ -305,11 +325,29 @@ pub struct NapiBufferView {
   mut is_alive : Bool
   // private fields
 }
+pub fn NapiBufferView::blit_to_bytes(Self, offset? : Int32, Int32) -> Bytes raise NapiError
 pub fn NapiBufferView::copy_from_bytes(Self, Bytes, offset? : Int32) -> Unit raise NapiError
+pub fn NapiBufferView::copy_from_fixed_array(Self, FixedArray[Byte], offset? : Int32) -> Unit raise NapiError
 pub fn NapiBufferView::invalidate(Self) -> Unit
 pub fn NapiBufferView::length(Self) -> Int32 raise NapiError
 pub fn NapiBufferView::load8(Self, Int32) -> Int32 raise NapiError
+pub fn NapiBufferView::load_f32_le(Self, Int32) -> Float raise NapiError
+pub fn NapiBufferView::load_f64_le(Self, Int32) -> Double raise NapiError
+pub fn NapiBufferView::load_i16_le(Self, Int32) -> Int32 raise NapiError
+pub fn NapiBufferView::load_i32_le(Self, Int32) -> Int32 raise NapiError
+pub fn NapiBufferView::load_i64_le(Self, Int32) -> Int64 raise NapiError
+pub fn NapiBufferView::load_u16_le(Self, Int32) -> UInt32 raise NapiError
+pub fn NapiBufferView::load_u32_le(Self, Int32) -> UInt32 raise NapiError
+pub fn NapiBufferView::load_u64_le(Self, Int32) -> UInt64 raise NapiError
 pub fn NapiBufferView::store8(Self, Int32, Int32) -> Unit raise NapiError
+pub fn NapiBufferView::store_f32_le(Self, Int32, Float) -> Unit raise NapiError
+pub fn NapiBufferView::store_f64_le(Self, Int32, Double) -> Unit raise NapiError
+pub fn NapiBufferView::store_i16_le(Self, Int32, Int32) -> Unit raise NapiError
+pub fn NapiBufferView::store_i32_le(Self, Int32, Int32) -> Unit raise NapiError
+pub fn NapiBufferView::store_i64_le(Self, Int32, Int64) -> Unit raise NapiError
+pub fn NapiBufferView::store_u16_le(Self, Int32, UInt32) -> Unit raise NapiError
+pub fn NapiBufferView::store_u32_le(Self, Int32, UInt32) -> Unit raise NapiError
+pub fn NapiBufferView::store_u64_le(Self, Int32, UInt64) -> Unit raise NapiError
 pub fn NapiBufferView::to_bytes(Self) -> Bytes raise NapiError
 pub impl FromNapiValue for NapiBufferView
 
@@ -391,8 +429,15 @@ pub fn NapiExternalBuffer::to_bytes(Self) -> Bytes
 pub struct NapiFloat32Array {
   // private fields
 }
+pub fn NapiFloat32Array::as_fixed_array(Self) -> FixedArray[Float]
+#alias("_[_]")
+pub fn NapiFloat32Array::at(Self, Int32) -> Float
+pub fn NapiFloat32Array::from_fixed_array(FixedArray[Float]) -> Self
+pub fn NapiFloat32Array::iter(Self) -> Iter[Float]
 pub fn NapiFloat32Array::length(Self) -> Int32
 pub fn NapiFloat32Array::new(Array[Float]) -> Self
+#alias("_[_]=_")
+pub fn NapiFloat32Array::set(Self, Int32, Float) -> Unit
 pub fn NapiFloat32Array::to_array(Self) -> Array[Float]
 pub impl FromNapiValue for NapiFloat32Array
 pub impl ToNapiValue for NapiFloat32Array
@@ -400,8 +445,15 @@ pub impl ToNapiValue for NapiFloat32Array
 pub struct NapiFloat64Array {
   // private fields
 }
+pub fn NapiFloat64Array::as_fixed_array(Self) -> FixedArray[Double]
+#alias("_[_]")
+pub fn NapiFloat64Array::at(Self, Int32) -> Double
+pub fn NapiFloat64Array::from_fixed_array(FixedArray[Double]) -> Self
+pub fn NapiFloat64Array::iter(Self) -> Iter[Double]
 pub fn NapiFloat64Array::length(Self) -> Int32
 pub fn NapiFloat64Array::new(Array[Double]) -> Self
+#alias("_[_]=_")
+pub fn NapiFloat64Array::set(Self, Int32, Double) -> Unit
 pub fn NapiFloat64Array::to_array(Self) -> Array[Double]
 pub impl FromNapiValue for NapiFloat64Array
 pub impl ToNapiValue for NapiFloat64Array
@@ -430,8 +482,15 @@ pub fn NapiHandleScopeGuard::open(NapiEnv) -> Self raise NapiError
 pub struct NapiInt16Array {
   // private fields
 }
+pub fn NapiInt16Array::as_fixed_array(Self) -> FixedArray[Int32]
+#alias("_[_]")
+pub fn NapiInt16Array::at(Self, Int32) -> Int32
+pub fn NapiInt16Array::from_fixed_array(FixedArray[Int32]) -> Self
+pub fn NapiInt16Array::iter(Self) -> Iter[Int32]
 pub fn NapiInt16Array::length(Self) -> Int32
 pub fn NapiInt16Array::new(Array[Int32]) -> Self
+#alias("_[_]=_")
+pub fn NapiInt16Array::set(Self, Int32, Int32) -> Unit
 pub fn NapiInt16Array::to_array(Self) -> Array[Int32]
 pub impl FromNapiValue for NapiInt16Array
 pub impl ToNapiValue for NapiInt16Array
@@ -439,8 +498,15 @@ pub impl ToNapiValue for NapiInt16Array
 pub struct NapiInt32Array {
   // private fields
 }
+pub fn NapiInt32Array::as_fixed_array(Self) -> FixedArray[Int32]
+#alias("_[_]")
+pub fn NapiInt32Array::at(Self, Int32) -> Int32
+pub fn NapiInt32Array::from_fixed_array(FixedArray[Int32]) -> Self
+pub fn NapiInt32Array::iter(Self) -> Iter[Int32]
 pub fn NapiInt32Array::length(Self) -> Int32
 pub fn NapiInt32Array::new(Array[Int32]) -> Self
+#alias("_[_]=_")
+pub fn NapiInt32Array::set(Self, Int32, Int32) -> Unit
 pub fn NapiInt32Array::to_array(Self) -> Array[Int32]
 pub impl FromNapiValue for NapiInt32Array
 pub impl ToNapiValue for NapiInt32Array
@@ -448,8 +514,15 @@ pub impl ToNapiValue for NapiInt32Array
 pub struct NapiInt8Array {
   // private fields
 }
+pub fn NapiInt8Array::as_fixed_array(Self) -> FixedArray[Int32]
+#alias("_[_]")
+pub fn NapiInt8Array::at(Self, Int32) -> Int32
+pub fn NapiInt8Array::from_fixed_array(FixedArray[Int32]) -> Self
+pub fn NapiInt8Array::iter(Self) -> Iter[Int32]
 pub fn NapiInt8Array::length(Self) -> Int32
 pub fn NapiInt8Array::new(Array[Int32]) -> Self
+#alias("_[_]=_")
+pub fn NapiInt8Array::set(Self, Int32, Int32) -> Unit
 pub fn NapiInt8Array::to_array(Self) -> Array[Int32]
 pub impl FromNapiValue for NapiInt8Array
 pub impl ToNapiValue for NapiInt8Array
@@ -492,6 +565,8 @@ pub fn NapiReference::new(NapiEnv, NapiValue) -> Self raise NapiError
 pub struct NapiSet[T] {
   // private fields
 }
+pub fn[T : Eq] NapiSet::contains(Self[T], T) -> Bool
+pub fn[T] NapiSet::iter(Self[T]) -> Iter[T]
 pub fn[T] NapiSet::length(Self[T]) -> Int32
 pub fn[T] NapiSet::new(Array[T]) -> Self[T]
 pub fn[T] NapiSet::to_array(Self[T]) -> Array[T]
@@ -537,14 +612,22 @@ pub fn[T] NapiTypedThreadsafeFunction::abort(Self[T]) -> NapiTsfnStatus raise Na
 pub fn[T] NapiTypedThreadsafeFunction::acquire(Self[T]) -> NapiTsfnStatus raise NapiError
 pub fn[T] NapiTypedThreadsafeFunction::call(Self[T], T, NapiTsfnCallMode) -> NapiTsfnStatus raise NapiError
 pub fn[T] NapiTypedThreadsafeFunction::new(NapiEnv, NapiValue, Int32, (T) -> Bytes) -> Self[T] raise NapiError
+pub fn[T] NapiTypedThreadsafeFunction::new_decoded(NapiEnv, NapiValue, Int32, (T) -> Bytes, (NapiEnv, Bytes) -> NapiValue raise) -> Self[T] raise NapiError
 pub fn[T] NapiTypedThreadsafeFunction::release(Self[T]) -> NapiTsfnStatus raise NapiError
 pub fn[T] NapiTypedThreadsafeFunction::try_call(Self[T], T) -> NapiTsfnStatus raise NapiError
 
 pub struct NapiUint16Array {
   // private fields
 }
+pub fn NapiUint16Array::as_fixed_array(Self) -> FixedArray[UInt32]
+#alias("_[_]")
+pub fn NapiUint16Array::at(Self, Int32) -> UInt32
+pub fn NapiUint16Array::from_fixed_array(FixedArray[UInt32]) -> Self
+pub fn NapiUint16Array::iter(Self) -> Iter[UInt32]
 pub fn NapiUint16Array::length(Self) -> Int32
 pub fn NapiUint16Array::new(Array[UInt32]) -> Self
+#alias("_[_]=_")
+pub fn NapiUint16Array::set(Self, Int32, UInt32) -> Unit
 pub fn NapiUint16Array::to_array(Self) -> Array[UInt32]
 pub impl FromNapiValue for NapiUint16Array
 pub impl ToNapiValue for NapiUint16Array
@@ -552,8 +635,15 @@ pub impl ToNapiValue for NapiUint16Array
 pub struct NapiUint32Array {
   // private fields
 }
+pub fn NapiUint32Array::as_fixed_array(Self) -> FixedArray[UInt32]
+#alias("_[_]")
+pub fn NapiUint32Array::at(Self, Int32) -> UInt32
+pub fn NapiUint32Array::from_fixed_array(FixedArray[UInt32]) -> Self
+pub fn NapiUint32Array::iter(Self) -> Iter[UInt32]
 pub fn NapiUint32Array::length(Self) -> Int32
 pub fn NapiUint32Array::new(Array[UInt32]) -> Self
+#alias("_[_]=_")
+pub fn NapiUint32Array::set(Self, Int32, UInt32) -> Unit
 pub fn NapiUint32Array::to_array(Self) -> Array[UInt32]
 pub impl FromNapiValue for NapiUint32Array
 pub impl ToNapiValue for NapiUint32Array
@@ -561,8 +651,15 @@ pub impl ToNapiValue for NapiUint32Array
 pub struct NapiUint8Array {
   // private fields
 }
+pub fn NapiUint8Array::as_fixed_array(Self) -> FixedArray[Byte]
+#alias("_[_]")
+pub fn NapiUint8Array::at(Self, Int32) -> Byte
+pub fn NapiUint8Array::from_fixed_array(FixedArray[Byte]) -> Self
+pub fn NapiUint8Array::iter(Self) -> Iter[Byte]
 pub fn NapiUint8Array::length(Self) -> Int32
 pub fn NapiUint8Array::new(Array[Byte]) -> Self
+#alias("_[_]=_")
+pub fn NapiUint8Array::set(Self, Int32, Byte) -> Unit
 pub fn NapiUint8Array::to_array(Self) -> Array[Byte]
 pub impl FromNapiValue for NapiUint8Array
 pub impl ToNapiValue for NapiUint8Array
@@ -570,8 +667,15 @@ pub impl ToNapiValue for NapiUint8Array
 pub struct NapiUint8ClampedArray {
   // private fields
 }
+pub fn NapiUint8ClampedArray::as_fixed_array(Self) -> FixedArray[Byte]
+#alias("_[_]")
+pub fn NapiUint8ClampedArray::at(Self, Int32) -> Byte
+pub fn NapiUint8ClampedArray::from_fixed_array(FixedArray[Byte]) -> Self
+pub fn NapiUint8ClampedArray::iter(Self) -> Iter[Byte]
 pub fn NapiUint8ClampedArray::length(Self) -> Int32
 pub fn NapiUint8ClampedArray::new(Array[Byte]) -> Self
+#alias("_[_]=_")
+pub fn NapiUint8ClampedArray::set(Self, Int32, Byte) -> Unit
 pub fn NapiUint8ClampedArray::to_array(Self) -> Array[Byte]
 pub impl FromNapiValue for NapiUint8ClampedArray
 pub impl ToNapiValue for NapiUint8ClampedArray

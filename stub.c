@@ -472,19 +472,56 @@ int napi_mbt_is_detached_arraybuffer(napi_env env, napi_value value, int *result
 }
 
 typedef struct { size_t length; unsigned char data[]; } napi_mbt_typed_tsfn_payload;
+typedef napi_value (*napi_mbt_tsfn_decode_trampoline)(void *, napi_env, moonbit_bytes_t);
+typedef struct {
+    napi_mbt_resource *decoder_resource;
+    napi_mbt_tsfn_decode_trampoline trampoline;
+} napi_mbt_typed_tsfn_ctx;
+
+static void napi_mbt_typed_tsfn_finalize(napi_env env, void *finalize_data, void *finalize_hint) {
+    (void)env; (void)finalize_hint;
+    napi_mbt_typed_tsfn_ctx *ctx = (napi_mbt_typed_tsfn_ctx *)finalize_data;
+    if (!ctx) return;
+    if (ctx->decoder_resource) napi_mbt_free_resource(ctx->decoder_resource);
+    free(ctx);
+}
 
 static void napi_mbt_typed_tsfn_call_js(napi_env env, napi_value js_cb, void *context, void *data) {
-    (void)context;
     napi_mbt_typed_tsfn_payload *payload = (napi_mbt_typed_tsfn_payload *)data;
     if (!payload) return;
     /* Shutdown/abort can drain the queue without a usable JS environment. */
     if (!env || !js_cb) { free(payload); return; }
-    napi_value buffer = NULL;
-    napi_status status = napi_create_buffer_copy(env, payload->length, payload->data, NULL, &buffer);
+    napi_value arg = NULL;
+    napi_status status = napi_ok;
+    if (context) {
+        napi_mbt_typed_tsfn_ctx *ctx = (napi_mbt_typed_tsfn_ctx *)context;
+        void *previous = NULL;
+        int entered = napi_mbt_enter(env, &previous);
+        if (entered != napi_ok) { free(payload); return; }
+        int checked = napi_mbt_check_resource(ctx->decoder_resource, env);
+        if (checked == napi_ok && payload->length <= INT32_MAX) {
+            moonbit_bytes_t bytes = moonbit_make_bytes_raw((int32_t)payload->length);
+            if (payload->length) memcpy(bytes, payload->data, payload->length);
+            void *decoder = ctx->decoder_resource->payload;
+            moonbit_incref(decoder);
+            arg = ctx->trampoline(decoder, env, bytes);
+            moonbit_decref(decoder);
+            moonbit_decref(bytes);
+            bool pending = false;
+            if (napi_is_exception_pending(env, &pending) != napi_ok || pending || !arg) {
+                status = napi_pending_exception;
+            }
+        } else {
+            status = napi_generic_failure;
+        }
+        napi_mbt_leave(previous);
+    } else {
+        status = napi_create_buffer_copy(env, payload->length, payload->data, NULL, &arg);
+    }
     if (status == napi_ok) {
         napi_value undefined = NULL;
         status = napi_get_undefined(env, &undefined);
-        if (status == napi_ok) status = napi_call_function(env, undefined, js_cb, 1, &buffer, NULL);
+        if (status == napi_ok) status = napi_call_function(env, undefined, js_cb, 1, &arg, NULL);
     }
     free(payload);
 }
@@ -500,6 +537,38 @@ int napi_mbt_typed_tsfn_create(napi_env env, napi_value js_cb, int32_t max_queue
         NULL, NULL, NULL, napi_mbt_typed_tsfn_call_js, result);
 #else
     (void)env; (void)js_cb; (void)max_queue; (void)result; return (int)napi_generic_failure;
+#endif
+}
+
+MOONBIT_FFI_EXPORT
+int napi_mbt_typed_tsfn_create_decoded(
+    napi_env env, napi_value js_cb, int32_t max_queue,
+    void *decoder, napi_mbt_tsfn_decode_trampoline trampoline,
+    napi_threadsafe_function *result) {
+#if NAPI_VERSION >= 4
+    if (max_queue < 0) return (int)napi_invalid_arg;
+    napi_mbt_resource *resource = napi_mbt_new_resource(env, 6, 0);
+    if (!resource) return (int)napi_generic_failure;
+    napi_mbt_typed_tsfn_ctx *ctx = (napi_mbt_typed_tsfn_ctx *)calloc(1, sizeof(*ctx));
+    if (!ctx) { napi_mbt_free_resource(resource); return (int)napi_generic_failure; }
+    moonbit_incref(decoder);
+    resource->payload = decoder;
+    ctx->decoder_resource = resource;
+    ctx->trampoline = trampoline;
+    napi_value name = NULL;
+    napi_status status = napi_create_string_utf8(env, "napi-mbt decoded TSFN", NAPI_AUTO_LENGTH, &name);
+    if (status == napi_ok) {
+        status = napi_create_threadsafe_function(env, js_cb, NULL, name, (size_t)max_queue, 1,
+            ctx, napi_mbt_typed_tsfn_finalize, ctx, napi_mbt_typed_tsfn_call_js, result);
+    }
+    if (status != napi_ok) {
+        napi_mbt_free_resource(resource);
+        free(ctx);
+    }
+    return (int)status;
+#else
+    (void)env; (void)js_cb; (void)max_queue; (void)decoder; (void)trampoline; (void)result;
+    return (int)napi_generic_failure;
 #endif
 }
 
@@ -704,6 +773,89 @@ MOONBIT_FFI_EXPORT void moonbit_ptr_copy_from_bytes(unsigned char* ptr, int32_t 
     if (length > 0) memcpy(ptr + offset, src, (size_t)length);
 }
 
+MOONBIT_FFI_EXPORT moonbit_bytes_t moonbit_ptr_slice_to_bytes(const unsigned char* ptr, int32_t offset, int32_t length) {
+    moonbit_bytes_t result = moonbit_make_bytes_raw(length);
+    if (length > 0) memcpy(result, ptr + offset, (size_t)length);
+    return result;
+}
+
+MOONBIT_FFI_EXPORT void moonbit_ptr_copy_from_fixed_bytes(unsigned char* ptr, int32_t offset, const unsigned char* src, int32_t length) {
+    if (length > 0) memcpy(ptr + offset, src, (size_t)length);
+}
+
+MOONBIT_FFI_EXPORT uint32_t moonbit_ptr_load_u16_le(const unsigned char* ptr, int32_t offset) {
+    const unsigned char* p = ptr + offset;
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+}
+
+MOONBIT_FFI_EXPORT int32_t moonbit_ptr_load_i16_le(const unsigned char* ptr, int32_t offset) {
+    return (int32_t)(int16_t)moonbit_ptr_load_u16_le(ptr, offset);
+}
+
+MOONBIT_FFI_EXPORT uint32_t moonbit_ptr_load_u32_le(const unsigned char* ptr, int32_t offset) {
+    const unsigned char* p = ptr + offset;
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+MOONBIT_FFI_EXPORT int32_t moonbit_ptr_load_i32_le(const unsigned char* ptr, int32_t offset) {
+    return (int32_t)moonbit_ptr_load_u32_le(ptr, offset);
+}
+
+MOONBIT_FFI_EXPORT uint64_t moonbit_ptr_load_u64_le(const unsigned char* ptr, int32_t offset) {
+    uint64_t lo = (uint64_t)moonbit_ptr_load_u32_le(ptr, offset);
+    uint64_t hi = (uint64_t)moonbit_ptr_load_u32_le(ptr, offset + 4);
+    return lo | (hi << 32);
+}
+
+MOONBIT_FFI_EXPORT int64_t moonbit_ptr_load_i64_le(const unsigned char* ptr, int32_t offset) {
+    return (int64_t)moonbit_ptr_load_u64_le(ptr, offset);
+}
+
+MOONBIT_FFI_EXPORT float moonbit_ptr_load_f32_le(const unsigned char* ptr, int32_t offset) {
+    uint32_t bits = moonbit_ptr_load_u32_le(ptr, offset);
+    float value = 0.0f;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+MOONBIT_FFI_EXPORT double moonbit_ptr_load_f64_le(const unsigned char* ptr, int32_t offset) {
+    uint64_t bits = moonbit_ptr_load_u64_le(ptr, offset);
+    double value = 0.0;
+    memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+MOONBIT_FFI_EXPORT void moonbit_ptr_store_u16_le(unsigned char* ptr, int32_t offset, uint32_t val) {
+    unsigned char* p = ptr + offset;
+    p[0] = (unsigned char)(val & 0xFFu);
+    p[1] = (unsigned char)((val >> 8) & 0xFFu);
+}
+
+MOONBIT_FFI_EXPORT void moonbit_ptr_store_u32_le(unsigned char* ptr, int32_t offset, uint32_t val) {
+    unsigned char* p = ptr + offset;
+    p[0] = (unsigned char)(val & 0xFFu);
+    p[1] = (unsigned char)((val >> 8) & 0xFFu);
+    p[2] = (unsigned char)((val >> 16) & 0xFFu);
+    p[3] = (unsigned char)((val >> 24) & 0xFFu);
+}
+
+MOONBIT_FFI_EXPORT void moonbit_ptr_store_u64_le(unsigned char* ptr, int32_t offset, uint64_t val) {
+    moonbit_ptr_store_u32_le(ptr, offset, (uint32_t)(val & 0xFFFFFFFFULL));
+    moonbit_ptr_store_u32_le(ptr, offset + 4, (uint32_t)(val >> 32));
+}
+
+MOONBIT_FFI_EXPORT void moonbit_ptr_store_f32_le(unsigned char* ptr, int32_t offset, float val) {
+    uint32_t bits = 0;
+    memcpy(&bits, &val, sizeof(bits));
+    moonbit_ptr_store_u32_le(ptr, offset, bits);
+}
+
+MOONBIT_FFI_EXPORT void moonbit_ptr_store_f64_le(unsigned char* ptr, int32_t offset, double val) {
+    uint64_t bits = 0;
+    memcpy(&bits, &val, sizeof(bits));
+    moonbit_ptr_store_u64_le(ptr, offset, bits);
+}
+
 MOONBIT_FFI_EXPORT int moonbit_napi_value_kind(napi_env env, napi_value value, int *result) {
     napi_valuetype kind;
     napi_status status = napi_typeof(env, value, &kind);
@@ -789,6 +941,32 @@ MOONBIT_FFI_EXPORT int moonbit_napi_field_set(napi_env env, napi_value value, co
     descriptor.value = field;
     descriptor.attributes = (napi_property_attributes)(napi_writable | napi_enumerable | napi_configurable);
     return (int)napi_define_properties(env, value, 1, &descriptor);
+}
+
+MOONBIT_FFI_EXPORT int moonbit_napi_object_from_fields(
+    napi_env env, int32_t count, const moonbit_bytes_t *names, const napi_value *values, napi_value *result) {
+    if (count < 0) return (int)napi_invalid_arg;
+    napi_value obj = NULL;
+    napi_status status = napi_create_object(env, &obj);
+    if (status != napi_ok) return (int)status;
+    if (count > 0) {
+        napi_property_descriptor stack_descs[16];
+        napi_property_descriptor *descs = count <= 16
+            ? stack_descs
+            : (napi_property_descriptor *)malloc((size_t)count * sizeof(*descs));
+        if (count > 16 && !descs) return (int)napi_generic_failure;
+        for (int32_t i = 0; i < count; ++i) {
+            memset(&descs[i], 0, sizeof(descs[i]));
+            descs[i].utf8name = (const char *)names[i];
+            descs[i].value = values[i];
+            descs[i].attributes = (napi_property_attributes)(napi_writable | napi_enumerable | napi_configurable);
+        }
+        status = napi_define_properties(env, obj, (size_t)count, descs);
+        if (count > 16) free(descs);
+        if (status != napi_ok) return (int)status;
+    }
+    *result = obj;
+    return (int)napi_ok;
 }
 
 MOONBIT_FFI_EXPORT int moonbit_napi_is_array(napi_env env, napi_value value, int *result) {
@@ -906,10 +1084,12 @@ MOONBIT_FFI_EXPORT int napi_mbt_iterator_factory(
             "    close() { if (iterator && typeof iterator.return === 'function') iterator.return(); } };"
             " }"
             " let ended = false;"
-            " return { [Symbol.iterator]() { return this; },"
+            " const out = { [Symbol.iterator]() { return this; },"
             "  next() { if (ended) return {done:true}; const r = next(); if (!r || typeof r !== 'object') throw new TypeError('Invalid iterator result'); if (r.done) { ended = true; next = null; close = null; } return r; },"
             "  close() { if (!ended) { ended = true; const f = close; next = close = null; if (f) f(); } },"
             "  return(value) { this.close(); return {done:true, value}; } };"
+            " if (typeof Symbol === 'function' && typeof Symbol.dispose === 'symbol') { out[Symbol.dispose] = function() { this.close(); }; }"
+            " return out;"
             "})";
         napi_value script;
         status = napi_create_string_utf8(env, source, NAPI_AUTO_LENGTH, &script);

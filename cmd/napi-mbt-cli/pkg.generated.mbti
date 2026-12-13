@@ -18,6 +18,8 @@ type NativeToolchain
 
 type PackageToken
 
+type StatIndex
+
 // Type aliases
 
 // Traits

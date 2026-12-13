@@ -98,6 +98,105 @@ extern "c" fn UnmanagedBuffer::copy_from_bytes(
 ) = "moonbit_ptr_copy_from_bytes"
 
 ///|
+extern "c" fn UnmanagedBuffer::slice_to_bytes(
+  self : UnmanagedBuffer,
+  offset : Int32,
+  length : Int32,
+) -> Bytes = "moonbit_ptr_slice_to_bytes"
+
+///|
+#borrow(src)
+extern "c" fn UnmanagedBuffer::copy_from_fixed_bytes(
+  self : UnmanagedBuffer,
+  offset : Int32,
+  src : FixedArray[Byte],
+  length : Int32,
+) = "moonbit_ptr_copy_from_fixed_bytes"
+
+///|
+extern "c" fn UnmanagedBuffer::load_u16_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+) -> UInt32 = "moonbit_ptr_load_u16_le"
+
+///|
+extern "c" fn UnmanagedBuffer::load_i16_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+) -> Int32 = "moonbit_ptr_load_i16_le"
+
+///|
+extern "c" fn UnmanagedBuffer::load_u32_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+) -> UInt32 = "moonbit_ptr_load_u32_le"
+
+///|
+extern "c" fn UnmanagedBuffer::load_i32_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+) -> Int32 = "moonbit_ptr_load_i32_le"
+
+///|
+extern "c" fn UnmanagedBuffer::load_u64_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+) -> UInt64 = "moonbit_ptr_load_u64_le"
+
+///|
+extern "c" fn UnmanagedBuffer::load_i64_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+) -> Int64 = "moonbit_ptr_load_i64_le"
+
+///|
+extern "c" fn UnmanagedBuffer::load_f32_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+) -> Float = "moonbit_ptr_load_f32_le"
+
+///|
+extern "c" fn UnmanagedBuffer::load_f64_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+) -> Double = "moonbit_ptr_load_f64_le"
+
+///|
+extern "c" fn UnmanagedBuffer::store_u16_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+  val : UInt32,
+) = "moonbit_ptr_store_u16_le"
+
+///|
+extern "c" fn UnmanagedBuffer::store_u32_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+  val : UInt32,
+) = "moonbit_ptr_store_u32_le"
+
+///|
+extern "c" fn UnmanagedBuffer::store_u64_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+  val : UInt64,
+) = "moonbit_ptr_store_u64_le"
+
+///|
+extern "c" fn UnmanagedBuffer::store_f32_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+  val : Float,
+) = "moonbit_ptr_store_f32_le"
+
+///|
+extern "c" fn UnmanagedBuffer::store_f64_le(
+  self : UnmanagedBuffer,
+  offset : Int32,
+  val : Double,
+) = "moonbit_ptr_store_f64_le"
+
+///|
 #borrow(data, result, result_data)
 extern "c" fn napi_create_buffer_copy(
   env : NapiEnv,

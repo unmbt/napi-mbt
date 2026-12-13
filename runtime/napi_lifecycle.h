@@ -64,6 +64,7 @@ struct napi_mbt_resource {
     bool pending_free;
     bool disposing;
     bool inert_on_dispose;
+    void (*finalizer)(void *);
 };
 struct napi_mbt_environment {
     napi_env env;
@@ -209,7 +210,10 @@ static int napi_mbt_dispose_resource(napi_mbt_resource *resource) {
     resource->disposed = true;
     resource->disposing = true;
     void *payload = resource->payload;
+    void (*finalizer)(void *) = resource->finalizer;
     resource->payload = NULL;
+    resource->finalizer = NULL;
+    if (finalizer && payload) finalizer(payload);
     if (payload) moonbit_decref(payload);
     resource->disposing = false;
     return napi_ok;
@@ -416,6 +420,18 @@ MOONBIT_FFI_EXPORT int napi_mbt_class_wrap(napi_env env, napi_value receiver, vo
     return napi_ok;
 }
 
+MOONBIT_FFI_EXPORT int napi_mbt_class_wrap_finalized(
+    napi_env env, napi_value receiver, void *payload, int type, void (*finalizer)(void *)) {
+    napi_mbt_resource *resource = napi_mbt_new_resource(env, 1, type);
+    if (!resource) return napi_generic_failure;
+    napi_status status = napi_wrap(env, receiver, resource, napi_mbt_native_finalizer, NULL, NULL);
+    if (status != napi_ok) { napi_mbt_free_resource(resource); return (int)status; }
+    moonbit_incref(payload);
+    resource->payload = payload;
+    resource->finalizer = finalizer;
+    return napi_ok;
+}
+
 MOONBIT_FFI_EXPORT int napi_mbt_class_dispose(napi_env env, napi_value receiver, int type) {
     napi_mbt_resource *resource = NULL;
     int status = napi_mbt_find_instance(env, receiver, type, true, &resource);
@@ -451,6 +467,17 @@ int napi_mbt_construct_pending(napi_env env, napi_value receiver, int type, bool
     napi_mbt_construction *pending = napi_mbt_active->construction;
     if (!pending || pending->type != type || pending->claimed) return napi_ok;
     int status = napi_mbt_class_wrap(env, receiver, pending->payload, type);
+    if (status == napi_ok) { pending->claimed = true; *handled = true; }
+    return status;
+}
+
+int napi_mbt_construct_pending_finalized(
+    napi_env env, napi_value receiver, int type, void (*finalizer)(void *), bool *handled) {
+    *handled = false;
+    if (!napi_mbt_active || napi_mbt_active->env != env) return 1005;
+    napi_mbt_construction *pending = napi_mbt_active->construction;
+    if (!pending || pending->type != type || pending->claimed) return napi_ok;
+    int status = napi_mbt_class_wrap_finalized(env, receiver, pending->payload, type, finalizer);
     if (status == napi_ok) { pending->claimed = true; *handled = true; }
     return status;
 }

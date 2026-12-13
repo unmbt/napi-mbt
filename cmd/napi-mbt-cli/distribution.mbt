@@ -19,7 +19,10 @@ fn validate_macho_slice(
   cpu : Int32,
   target : String,
 ) -> Unit raise {
-  if offset < 0 || length < 64 || offset + length > bytes.length() {
+  if offset < 0 ||
+    length < 64 ||
+    length > bytes.length() ||
+    offset > bytes.length() - length {
     fail("Truncated Mach-O slice for \{target}")
   }
   if bytes[offset:offset + 4] != b"\xcf\xfa\xed\xfe" ||
@@ -35,17 +38,22 @@ fn validate_artifact(bytes : Bytes, target : String) -> Unit raise {
   if bytes.length() < 64 {
     fail("Truncated native artifact for \{target}")
   }
-  if target == "win32-x64-msvc" {
+  if target == "win32-x64-msvc" || target == "win32-arm64-msvc" {
     if bytes[0] != b'M' || bytes[1] != b'Z' {
       fail("Expected a PE DLL for \{target}")
+    }
+    let expected_machine = if target == "win32-arm64-msvc" {
+      0xAA64
+    } else {
+      0x8664
     }
     let offset = binary_u16(bytes, 60) | (binary_u16(bytes, 62) << 16)
     if offset < 64 ||
       offset > bytes.length() - 24 ||
       bytes[offset:offset + 4] != b"PE\x00\x00" ||
-      binary_u16(bytes, offset + 4) != 0x8664 ||
+      binary_u16(bytes, offset + 4) != expected_machine ||
       (binary_u16(bytes, offset + 22) & 0x2000) == 0 {
-      fail("Invalid x64 DLL for \{target}")
+      fail("Invalid Windows DLL for \{target}")
     }
   } else if target.has_prefix("linux-") {
     let machine = if target.contains("arm64") { 183 } else { 62 }
@@ -57,8 +65,8 @@ fn validate_artifact(bytes : Bytes, target : String) -> Unit raise {
       fail("Invalid 64-bit ELF shared library for \{target}")
     }
   } else if target == "darwin-universal" {
-    if bytes[:4] != b"\xca\xfe\xba\xbe" && bytes[:4] != b"\xbe\xba\xfe\xca" {
-      fail("Expected a Fat Mach-O binary for \{target}")
+    if bytes[:4] != b"\xca\xfe\xba\xbe" {
+      fail("Expected a big-endian Fat Mach-O binary for \{target}")
     }
     let count = binary_be_u32(bytes, 4)
     if count < 2L || count > 16L {

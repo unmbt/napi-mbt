@@ -45,6 +45,16 @@ pub fn[T] NapiSet::to_array(self : NapiSet[T]) -> Array[T] {
 }
 
 ///|
+pub fn[T : Eq] NapiSet::contains(self : NapiSet[T], value : T) -> Bool {
+  self.data.contains(value)
+}
+
+///|
+pub fn[T] NapiSet::iter(self : NapiSet[T]) -> Iter[T] {
+  self.data.iter()
+}
+
+///|
 pub fn napi_set_values(
   env : NapiEnv,
   value : NapiValue,

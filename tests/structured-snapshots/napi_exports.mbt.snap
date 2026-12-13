@@ -25,8 +25,8 @@ pub impl FromNapiValue for Link with from_napi_value(
   napi_with_cycle_guard(env, value, () => {
     napi_require_object(env, value)
     {
-      value: napi_from_value(env, napi_field_get(env, value, "value", true)),
-      next: napi_from_value(env, napi_field_get(env, value, "next", false)),
+      value: napi_from_value(env, napi_field_get_static(env, value, b"value", true)),
+      next: napi_from_value(env, napi_field_get_static(env, value, b"next", false)),
     }
   })
 }
@@ -39,11 +39,11 @@ pub impl FromNapiValue for Person with from_napi_value(
   napi_with_cycle_guard(env, value, () => {
     napi_require_object(env, value)
     {
-      name: napi_from_value(env, napi_field_get(env, value, "name", true)),
-      age: napi_from_value(env, napi_field_get(env, value, "age", false)),
-      rows: napi_from_value(env, napi_field_get(env, value, "rows", true)),
-      address: napi_from_value(env, napi_field_get(env, value, "address", true)),
-      __proto__: napi_from_value(env, napi_field_get(env, value, "__proto__", true)),
+      name: napi_from_value(env, napi_field_get_static(env, value, b"name", true)),
+      age: napi_from_value(env, napi_field_get_static(env, value, b"age", false)),
+      rows: napi_from_value(env, napi_field_get_static(env, value, b"rows", true)),
+      address: napi_from_value(env, napi_field_get_static(env, value, b"address", true)),
+      __proto__: napi_from_value(env, napi_field_get_static(env, value, b"__proto__", true)),
     }
   })
 }
@@ -56,7 +56,7 @@ pub impl FromNapiValue for Address with from_napi_value(
   napi_with_cycle_guard(env, value, () => {
     napi_require_object(env, value)
     {
-      city: napi_from_value(env, napi_field_get(env, value, "city", true)),
+      city: napi_from_value(env, napi_field_get_static(env, value, b"city", true)),
     }
   })
 }
@@ -67,8 +67,8 @@ pub impl FromNapiValue for Shape with from_napi_value(
   value,
 ) {
   napi_with_cycle_guard(env, value, () => {
-    let tag = get_String(env, napi_field_get(env, value, "tag", true))
-    let args = napi_field_get(env, value, "args", true)
+    let tag = get_String(env, napi_field_get_static(env, value, b"tag", true))
+    let args = napi_field_get_static(env, value, b"args", true)
     let count = napi_array_length(env, args)
     match tag {
       "Empty" => {
@@ -113,10 +113,9 @@ pub impl ToNapiValue for Link with to_napi_value(
   env,
 ) {
   napi_with_depth_guard(() => {
-    let result = napi_object_new(env)
-    napi_field_set(env, result, "value", napi_to_value(env, self.value))
-    napi_field_set(env, result, "next", napi_to_value(env, self.next))
-    result
+    let f0 = napi_to_value(env, self.value)
+    let f1 = napi_to_value(env, self.next)
+    napi_object_from_fields(env, [b"value", b"next"], [f0, f1])
   })
 }
 
@@ -126,13 +125,12 @@ pub impl ToNapiValue for Person with to_napi_value(
   env,
 ) {
   napi_with_depth_guard(() => {
-    let result = napi_object_new(env)
-    napi_field_set(env, result, "name", napi_to_value(env, self.name))
-    napi_field_set(env, result, "age", napi_to_value(env, self.age))
-    napi_field_set(env, result, "rows", napi_to_value(env, self.rows))
-    napi_field_set(env, result, "address", napi_to_value(env, self.address))
-    napi_field_set(env, result, "__proto__", napi_to_value(env, self.__proto__))
-    result
+    let f0 = napi_to_value(env, self.name)
+    let f1 = napi_to_value(env, self.age)
+    let f2 = napi_to_value(env, self.rows)
+    let f3 = napi_to_value(env, self.address)
+    let f4 = napi_to_value(env, self.__proto__)
+    napi_object_from_fields(env, [b"name", b"age", b"rows", b"address", b"__proto__"], [f0, f1, f2, f3, f4])
   })
 }
 
@@ -142,9 +140,8 @@ pub impl ToNapiValue for Address with to_napi_value(
   env,
 ) {
   napi_with_depth_guard(() => {
-    let result = napi_object_new(env)
-    napi_field_set(env, result, "city", napi_to_value(env, self.city))
-    result
+    let f0 = napi_to_value(env, self.city)
+    napi_object_from_fields(env, [b"city"], [f0])
   })
 }
 
@@ -156,36 +153,24 @@ pub impl ToNapiValue for Shape with to_napi_value(
   napi_with_depth_guard(() => {
     match self {
       Empty => {
-        let result = napi_object_new(env)
-        napi_field_set(env, result, "tag", set_String(env, "Empty"))
         let args = napi_array_new(env, 0)
-        napi_field_set(env, result, "args", args)
-        result
+        napi_object_from_fields(env, [b"tag", b"args"], [set_String(env, "Empty"), args])
       }
       Point(p0, p1) => {
-        let result = napi_object_new(env)
-        napi_field_set(env, result, "tag", set_String(env, "Point"))
         let args = napi_array_new(env, 2)
         napi_array_set(env, args, 0, napi_to_value(env, p0))
         napi_array_set(env, args, 1, napi_to_value(env, p1))
-        napi_field_set(env, result, "args", args)
-        result
+        napi_object_from_fields(env, [b"tag", b"args"], [set_String(env, "Point"), args])
       }
       Label(text=p0) => {
-        let result = napi_object_new(env)
-        napi_field_set(env, result, "tag", set_String(env, "Label"))
         let args = napi_array_new(env, 1)
         napi_array_set(env, args, 0, napi_to_value(env, p0))
-        napi_field_set(env, result, "args", args)
-        result
+        napi_object_from_fields(env, [b"tag", b"args"], [set_String(env, "Label"), args])
       }
       Chain(p0) => {
-        let result = napi_object_new(env)
-        napi_field_set(env, result, "tag", set_String(env, "Chain"))
         let args = napi_array_new(env, 1)
         napi_array_set(env, args, 0, napi_to_value(env, p0))
-        napi_field_set(env, result, "args", args)
-        result
+        napi_object_from_fields(env, [b"tag", b"args"], [set_String(env, "Chain"), args])
       }
     }
   })

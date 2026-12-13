@@ -38,12 +38,16 @@ pub(all) enum BindingKind {
   StaticBinding(Int32)
   GetterBinding(Int32)
   SetterBinding(Int32)
+  FinalizerBinding(Int32)
 }
 
 pub(all) struct ClassConfig {
   name : String
   type_name : String
-  construct : String
+  construct : String?
+  finalizer : String?
+  ns : String?
+  skip_typescript : Bool
   methods : Array[(String, String)]
   static_methods : Array[(String, String)]
   properties : Array[ClassProperty]
@@ -62,6 +66,8 @@ pub(all) struct ClassProperty {
 
 pub(all) struct Parameter {
   name : String
+  js_name : String?
+  ts_type : String?
   value_type : ValueType
   label : ParameterLabel
 }
@@ -76,10 +82,25 @@ pub(all) struct ParsedClass {
   id : Int32
   name : String
   type_name : String
-  construct : ParsedExport
+  construct : ParsedExport?
+  finalizer : ParsedExport?
+  ns : String?
+  skip_typescript : Bool
   members : Array[ClassMember]
 }
 pub fn ParsedClass::manifest(Self) -> @json.Json
+
+pub(all) struct ParsedConst {
+  source_name : String
+  export_name : String
+  value_type : ValueType
+  ns : String?
+  ts_type : String?
+  skip_typescript : Bool
+  filename : String
+  line : Int32
+  documentation : Array[String]
+}
 
 pub(all) struct ParsedExport {
   source_name : String
@@ -87,7 +108,13 @@ pub(all) struct ParsedExport {
   parameters : Array[Parameter]
   return_type : ValueType
   throws : Bool
+  error_type : String?
+  as_result : Bool
   is_async : Bool
+  ns : String?
+  ts_args_type : String?
+  ts_return_type : String?
+  skip_typescript : Bool
   filename : String
   line : Int32
   binding : BindingKind
@@ -98,8 +125,10 @@ pub fn ParsedExport::manifest(Self) -> @json.Json
 
 pub(all) struct ParsedSource {
   exports : Array[ParsedExport]
+  constants : Array[ParsedConst]
   features : Array[String]
   types : Array[TypeDefinition]
+  error_types : Array[TypeDefinition]
   classes : Array[ParsedClass]
   module_exports : ParsedExport?
 }
@@ -111,6 +140,11 @@ pub(all) struct TypeDefinition {
   filename : String
   line : Int32
   documentation : Array[String]
+  tag_field : String
+  flat_enum : Bool
+  number_enum : Bool
+  is_error : Bool
+  single_constructor : Bool
 }
 pub fn TypeDefinition::manifest(Self) -> @json.Json
 

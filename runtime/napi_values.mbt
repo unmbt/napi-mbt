@@ -254,6 +254,84 @@ pub fn napi_object_new(env : NapiEnv) -> NapiValue raise NapiError {
 }
 
 ///|
+#borrow(names, values, result)
+extern "c" fn napi_object_from_fields_raw(
+  env : NapiEnv,
+  count : Int32,
+  names : FixedArray[Bytes],
+  values : FixedArray[NapiValue],
+  result : Ref[NapiValue],
+) -> Int32 = "moonbit_napi_object_from_fields"
+
+///|
+pub fn napi_field_get_static(
+  env : NapiEnv,
+  value : NapiValue,
+  name : Bytes,
+  required : Bool,
+) -> NapiValue raise NapiError {
+  let result = Ref(moonbit_dummy_napi_value())
+  let status = napi_field_get_raw(env, value, name, required, result)
+  if status != 0 {
+    let field_name = @utf8.decode_lossy(name)
+    if status == 1003 {
+      raise napi_failure(
+        status,
+        TypeError,
+        "ERR_NAPI_FIELD",
+        "Missing required field: " + field_name,
+      )
+    }
+    result_from_status(
+      env,
+      status,
+      @utf8.encode("Reading field: " + field_name),
+    )
+  }
+  result.val
+}
+
+///|
+pub fn napi_field_set_static(
+  env : NapiEnv,
+  value : NapiValue,
+  name : Bytes,
+  field : NapiValue,
+) -> Unit raise NapiError {
+  let status = napi_field_set_raw(env, value, name, field)
+  if status != 0 {
+    result_from_status(
+      env,
+      status,
+      @utf8.encode("Writing field: " + @utf8.decode_lossy(name)),
+    )
+  }
+}
+
+///|
+pub fn napi_object_from_fields(
+  env : NapiEnv,
+  names : FixedArray[Bytes],
+  values : FixedArray[NapiValue],
+) -> NapiValue raise NapiError {
+  let count = names.length()
+  if count != values.length() {
+    raise napi_failure(
+      1,
+      Error,
+      "ERR_NAPI_FIELD",
+      "Mismatched object field names and values",
+    )
+  }
+  let result = Ref(moonbit_dummy_napi_value())
+  let status = napi_object_from_fields_raw(env, count, names, values, result)
+  if status != 0 {
+    result_from_status(env, status, b"Defining object fields")
+  }
+  result.val
+}
+
+///|
 pub fn napi_field_get(
   env : NapiEnv,
   value : NapiValue,
@@ -268,15 +346,17 @@ pub fn napi_field_get(
     required,
     result,
   )
-  if status == 1003 {
-    raise napi_failure(
-      status,
-      TypeError,
-      "ERR_NAPI_FIELD",
-      "Missing required field: " + name,
-    )
+  if status != 0 {
+    if status == 1003 {
+      raise napi_failure(
+        status,
+        TypeError,
+        "ERR_NAPI_FIELD",
+        "Missing required field: " + name,
+      )
+    }
+    result_from_status(env, status, @utf8.encode("Reading field: " + name))
   }
-  result_from_status(env, status, @utf8.encode("Reading field: " + name))
   result.val
 }
 
@@ -287,11 +367,10 @@ pub fn napi_field_set(
   name : String,
   field : NapiValue,
 ) -> Unit raise NapiError {
-  result_from_status(
-    env,
-    napi_field_set_raw(env, value, @utf8.encode(name), field),
-    @utf8.encode("Writing field: " + name),
-  )
+  let status = napi_field_set_raw(env, value, @utf8.encode(name), field)
+  if status != 0 {
+    result_from_status(env, status, @utf8.encode("Writing field: " + name))
+  }
 }
 
 ///|

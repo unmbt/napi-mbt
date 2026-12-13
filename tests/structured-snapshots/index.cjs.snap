@@ -14,7 +14,7 @@ function failure(code, detail, cause) {
   if (cause !== undefined) error.cause = cause;
   return error;
 }
-if (process.platform === 'win32' && process.arch === 'x64') {
+if (process.platform === 'win32' && ['x64', 'arm64'].indexOf(process.arch) !== -1) {
   target += '-msvc';
 } else if (process.platform === 'darwin' && ['x64', 'arm64'].indexOf(process.arch) !== -1) {
   // Both Darwin architectures use the system C library.

@@ -36,15 +36,39 @@ fn worker_outputs(
   }
   let config = object(@json.parse(conf.worker_pool.stringify()))
   let tasks : Map[String, Json] = Map([])
+  let facade_exports : Array[String] = []
+  let seen : Map[String, Bool] = Map([])
+  fn push_export(name : String) -> Unit {
+    if !seen.contains(name) {
+      seen[name] = true
+      facade_exports.push(name)
+    }
+  }
   for item in source.exports {
-    if conf.worker_tasks.contains(item.export_name) {
-      tasks[item.export_name] = Json(item.parameters.length())
+    match item.ns {
+      None => {
+        push_export(item.export_name)
+        if conf.worker_tasks.contains(item.export_name) {
+          tasks[item.export_name] = Json(item.parameters.length())
+        }
+      }
+      Some(ns) => push_export(ns)
+    }
+  }
+  for item in source.constants {
+    match item.ns {
+      None => push_export(item.export_name)
+      Some(ns) => push_export(ns)
+    }
+  }
+  for cls in source.classes {
+    match cls.ns {
+      None => push_export(cls.name)
+      Some(ns) => push_export(ns)
     }
   }
   config["tasks"] = Json(tasks)
-  config["exports"] = Json(
-    source.exports.map(e => e.export_name) + source.classes.map(c => c.name),
-  )
+  config["exports"] = Json(facade_exports)
   [
     (
       "napi_workers.cjs",

@@ -1,0 +1,256 @@
+----
+import { "moonbitlang/core/async", "moonbitlang/core/async/fs", "moonbitlang/core/async/process", "moonbitlang/core/env" }
+----
+
+///|
+async fn checked(program : String, args : Array[String], cwd? : String) -> Unit {
+  @async.with_timeout(180000, () => {
+    let res = match cwd {
+      Some(dir) => @process.run(program, args, cwd=dir, stdout=Collect, stderr=Collect)
+      None => @process.run(program, args, stdout=Collect, stderr=Collect)
+    }
+    if res.exit_code != 0 {
+      fail(program + " " + args.join(" ") + "\n" + res.stdout_text() + res.stderr_text())
+    }
+  })
+}
+
+///|
+async fn main {
+  let root = @fs.realpath(".")
+  let binary = @fs.realpath(@env.args().get(1).unwrap_or("_build/native/release/build/cmd/napi-mbt-cli/napi-mbt-cli.exe"))
+  let temp = @fs.tmpdir(prefix="napi-mbt-opt-features-")
+  defer @fs.remove(temp, recursive=true)
+  let dir = temp + "/fixture"
+  checked(binary, ["init", dir, "--name", "opt-features-fixture", "--runtime", "vendored"])
+  @fs.write_text(dir + "/napi-mbt.json", "{\"napiVersion\":8,\"features\":[\"buffer\",\"class\",\"callback\",\"set\",\"iterator\",\"typed_tsfn\"]}")
+  let source =
+    #|///|
+    #|let finalized_count : Ref[Int] = Ref(0)
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn get_finalized_count() -> Int { finalized_count.val }
+    #|
+    #|///|
+    #|/// @napi const
+    #|pub const API_VERSION : Int = 7
+    #|
+    #|///|
+    #|/// @napi const
+    #|/// @napi namespace("math")
+    #|pub const MAX_LIMIT : Int = 100
+    #|
+    #|///|
+    #|/// @napi rename_all("camelCase")
+    #|pub(all) struct UserConfig {
+    #|  max_retries : Int
+    #|  /// @napi js_name("customKey")
+    #|  raw_key : String
+    #|}
+    #|
+    #|///|
+    #|pub(all) struct Appraise { score : Int }
+    #|
+    #|///|
+    #|/// @napi tag("type")
+    #|/// @napi rename_all("camelCase")
+    #|pub(all) enum Action {
+    #|  Idle
+    #|  MoveTo(target_x~ : Int, target_y~ : Int)
+    #|}
+    #|
+    #|///|
+    #|/// @napi number_enum
+    #|pub(all) enum Level {
+    #|  Low
+    #|  High
+    #|}
+    #|
+    #|///|
+    #|pub(all) suberror MathErr {
+    #|  DivZero
+    #|  Overflow(limit~ : Int)
+    #|}
+    #|
+    #|///|
+    #|pub(all) suberror EmptyErr
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn fail_empty() -> Unit raise EmptyErr {
+    #|  raise EmptyErr
+    #|}
+    #|
+    #|///|
+    #|/// @napi class("Handle")
+    #|/// @napi rename_all("camelCase")
+    #|pub struct Handle {
+    #|  mut value : Int
+    #|}
+    #|
+    #|///|
+    #|/// @napi static
+    #|pub fn Handle::from_seed(seed : Int) -> Self { { value: seed } }
+    #|
+    #|///|
+    #|/// @napi method
+    #|pub fn Handle::bump_by(self : Self, delta : Int) -> Int {
+    #|  self.value += delta
+    #|  self.value
+    #|}
+    #|
+    #|///|
+    #|/// @napi method
+    #|pub fn Handle::clone_handle(self : Self) -> Self { { value: self.value } }
+    #|
+    #|///|
+    #|/// @napi finalize
+    #|pub fn Handle::cleanup(self : Self) -> Unit {
+    #|  ignore(self)
+    #|  finalized_count.val += 1
+    #|}
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn echo_config(cfg : UserConfig) -> UserConfig { cfg }
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn echo_action(action : Action) -> Action { action }
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn echo_level(level : Level) -> Level { level }
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn run_appraise(cb : () -> Appraise raise) -> Appraise raise { cb() }
+    #|
+    #|///|
+    #|/// @napi fn("checkedDiv")
+    #|/// @napi namespace("math")
+    #|pub fn checked_div(a : Int, b : Int) -> Int raise MathErr {
+    #|  if b == 0 { raise MathErr::DivZero }
+    #|  if a > MAX_LIMIT { raise MathErr::Overflow(limit=MAX_LIMIT) }
+    #|  a / b
+    #|}
+    #|
+    #|///|
+    #|/// @napi fn("safeDiv")
+    #|/// @napi namespace("math")
+    #|/// @napi result
+    #|pub fn safe_div(a : Int, b : Int) -> Int raise MathErr {
+    #|  checked_div(a, b)
+    #|}
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn bump_i16(arr : NapiInt16Array) -> NapiInt16Array {
+    #|  let out = FixedArray::makei(arr.length(), i => arr[i] + 1)
+    #|  let wrapped = NapiInt16Array::from_fixed_array(out)
+    #|  if wrapped.length() > 0 { wrapped[0] = wrapped[0] + 10 }
+    #|  wrapped
+    #|}
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn sum_u8(arr : NapiUint8Array) -> Int {
+    #|  let mut total = 0
+    #|  for b in arr.iter() { total += b.to_int() }
+    #|  total
+    #|}
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn mutate_buffer_view(view : NapiBufferView) -> (Int, Double, Bytes) raise {
+    #|  let a = view.load_i32_le(0)
+    #|  let b = view.load_f64_le(4)
+    #|  view.store_u32_le(0, (a + 5).reinterpret_as_uint())
+    #|  view.store_f64_le(4, b * 2.0)
+    #|  let slice = view.blit_to_bytes(offset=0, 4)
+    #|  (a, b, slice)
+    #|}
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn set_has_and_sum(values : NapiSet[Int], needle : Int) -> (Bool, Int) {
+    #|  let mut sum = 0
+    #|  for v in values.iter() { sum += v }
+    #|  (values.contains(needle), sum)
+    #|}
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn make_adder(base : Int) -> ((Int) -> Int) {
+    #|  fn(x) { base + x }
+    #|}
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn count_iter(n : Int) -> NapiIterator[Int] raise {
+    #|  let cur = Ref(0)
+    #|  NapiIterator::new(() => {
+    #|    if cur.val < n {
+    #|      let v = cur.val
+    #|      cur.val += 1
+    #|      Some(v)
+    #|    } else {
+    #|      None
+    #|    }
+    #|  })
+    #|}
+    #|
+    #|///|
+    #|/// @napi
+    #|pub fn fire_decoded_tsfn(env : NapiEnv, cb : NapiFunction, value : Int) -> Unit raise {
+    #|  let tsfn : NapiTypedThreadsafeFunction[Int] = NapiTypedThreadsafeFunction::new_decoded(
+    #|    env,
+    #|    cb.value(),
+    #|    4,
+    #|    n => Bytes::from_array([
+    #|      (n & 0xFF).to_byte(),
+    #|      ((n >> 8) & 0xFF).to_byte(),
+    #|      ((n >> 16) & 0xFF).to_byte(),
+    #|      ((n >> 24) & 0xFF).to_byte(),
+    #|    ]),
+    #|    (env, bytes) => {
+    #|      let v = bytes[0].to_int() |
+    #|        (bytes[1].to_int() << 8) |
+    #|        (bytes[2].to_int() << 16) |
+    #|        (bytes[3].to_int() << 24)
+    #|      napi_object_from_fields(env, [b"decoded"], [set_Int(env, v)])
+    #|    },
+    #|  )
+    #|  ignore(tsfn.try_call(value))
+    #|  ignore(tsfn.release())
+    #|}
+    #|
+  @fs.write_text(dir + "/lib.mbt", source)
+  checked(binary, ["build", dir, "--release"])
+  checked("node", ["--expose-gc", root + "/scripts/optimization-features.test.cjs", dir + "/index.cjs"])
+  @fs.write_text(dir + "/consumer.mts", @fs.read_text(root + "/scripts/optimization-features.test.mts"))
+  for (mode, resolution) in [("NodeNext", "NodeNext"), ("ESNext", "Bundler")] {
+    checked(
+      "node",
+      [
+        root + "/node_modules/typescript/bin/tsc",
+        "--noEmit",
+        "--strict",
+        "--target",
+        "ES2022",
+        "--types",
+        "node",
+        "--typeRoots",
+        root + "/node_modules/@types",
+        "--module",
+        mode,
+        "--moduleResolution",
+        resolution,
+        "consumer.mts",
+      ],
+      cwd=dir,
+    )
+  }
+  println("Optimization features end-to-end runtime and TypeScript checks passed")
+}

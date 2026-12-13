@@ -30,7 +30,7 @@ fn[T] NapiAsyncIterator::notify(self : NapiAsyncIterator[T]) -> Unit {
   let tasks = self.waiters
   self.waiters = []
   for task in tasks { task.wake() catch { _ => () } }
-  if !napi_async_closing(self.env) { ignore(napi_async_schedule(self.env)) }
+  if !napi_async_closing(self.env) { ignore(napi_async_drive(self.env)) }
 }
 
 ///|
@@ -125,7 +125,7 @@ fn[T] get_NapiAsyncIterator(env : NapiEnv, value : NapiValue, convert : (NapiEnv
   errdefer { close.dispose() catch { _ => () } }
   NapiAsyncIterator::new(() => {
     if napi_async_closing(env) { raise napi_failure(1004, Error, "ERR_NAPI_ENV_CLOSED", "Reading stream during shutdown") }
-    let promise = get_NapiJsPromise(env, next.call(napi_array_new(env, 0)), fn(env, value) {
+    let promise = get_NapiJsPromise(env, next.call(napi_array_new(env, 0)), (env, value) => {
       napi_require_object(env, value)
       if get_Bool(env, napi_field_get(env, value, "done", true)) { None } else { Some(convert(env, napi_field_get(env, value, "value", true))) }
     })
@@ -133,7 +133,7 @@ fn[T] get_NapiAsyncIterator(env : NapiEnv, value : NapiValue, convert : (NapiEnv
   }, () => {
     defer { next.dispose() catch { _ => () }; close.dispose() catch { _ => () } }
     if !napi_async_closing(env) {
-      let promise = get_NapiJsPromise(env, close.call(napi_array_new(env, 0)), fn(_, _) { () })
+      let promise = get_NapiJsPromise(env, close.call(napi_array_new(env, 0)), (_, _) => ())
       promise.wait()
     }
   })
@@ -152,8 +152,8 @@ fn[T] set_NapiAsyncIterator(env : NapiEnv, value : NapiAsyncIterator[T], convert
           let result = napi_object_new(env)
           napi_field_set(env, result, "done", set_Bool(env, item is None))
           if item is Some(item) {
-            try { napi_field_set(env, result, "value", convert(env, item)) }
-            catch { error => { value.begin_close(); raise error } }
+            errdefer value.begin_close()
+            napi_field_set(env, result, "value", convert(env, item))
           }
           result
         })

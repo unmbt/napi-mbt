@@ -53,4 +53,7 @@ pub fn Loop::step(self : Loop) -> Int raise { self.inner.step() }
 pub fn Loop::next_wake(self : Loop) -> Int raise { self.inner.next_wake() }
 
 ///|
+pub fn Loop::is_closed(self : Loop) -> Bool { self.inner.is_closed() }
+
+///|
 pub fn Loop::close(self : Loop) -> Unit raise { self.inner.close() }

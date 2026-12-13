@@ -29,6 +29,7 @@ pub fn napi_mbt_adapter_callback(
         let p0 : (() -> Int32 raise) = napi_mbt_read_0(env, a0, [])
         call.start(() => {
           let result : Int32 = callback(p0)
+          if call.promise.settled || napi_async_closing(env) { return moonbit_dummy_napi_value() }
           napi_to_value(env, result)
         })
       }
@@ -68,6 +69,7 @@ pub fn napi_mbt_adapter_delay(
         let p1 : String = napi_from_value(env, a1)
         call.start(() => {
           let result : String = delay(p0, p1)
+          if call.promise.settled || napi_async_closing(env) { return moonbit_dummy_napi_value() }
           napi_to_value(env, result)
         })
       }
@@ -103,6 +105,7 @@ pub fn napi_mbt_adapter_failure(
       if !call.promise.settled {
         call.start(() => {
           let result : Unit = failure()
+          if call.promise.settled || napi_async_closing(env) { return moonbit_dummy_napi_value() }
           napi_to_value(env, result)
         })
       }
@@ -128,6 +131,7 @@ pub fn napi_mbt_adapter_file(
         let p1 : Bytes = napi_from_value(env, a1)
         call.start(() => {
           let result : Bytes = file(p0, p1)
+          if call.promise.settled || napi_async_closing(env) { return moonbit_dummy_napi_value() }
           napi_to_value(env, result)
         })
       }
@@ -149,6 +153,7 @@ pub fn napi_mbt_adapter_group(
       if !call.promise.settled {
         call.start(() => {
           let result : Int32 = group()
+          if call.promise.settled || napi_async_closing(env) { return moonbit_dummy_napi_value() }
           napi_to_value(env, result)
         })
       }
@@ -172,6 +177,7 @@ pub fn napi_mbt_adapter_network(
         let p0 : Int32 = napi_from_value(env, a0)
         call.start(() => {
           let result : String = network(p0)
+          if call.promise.settled || napi_async_closing(env) { return moonbit_dummy_napi_value() }
           napi_to_value(env, result)
         })
       }

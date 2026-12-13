@@ -59,7 +59,13 @@ struct worker {
   HANDLE event;
 #else
   pthread_t id;
+  pthread_mutex_t lock;
+  pthread_cond_t wake;
   int thread_valid;
+  int shutdown;
+  int has_job;
+  int cancel_sent;
+  int thread_exited;
 #endif
   struct napi_mbt_async_pool *owner;
   int32_t job_id;
@@ -85,7 +91,11 @@ static void worker_cancelled(void *data) {
   worker->job->ret = -1;
   worker->job->err = ECANCELED;
   worker->inside_cancellable_region = 0;
+  pthread_mutex_lock(&worker->lock);
+  worker->has_job = 0;
+  worker->thread_exited = 1;
   worker->state = Waiting;
+  pthread_mutex_unlock(&worker->lock);
   napi_mbt_async_notify_event_loop(worker->job_id);
 }
 static void *worker_loop(void *data) {
@@ -93,13 +103,33 @@ static void *worker_loop(void *data) {
   active_pool = worker->owner;
   current_worker = worker;
   pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
-  pthread_cleanup_push(worker_cancelled, worker);
-  worker->job->err = 0;
-  worker->job->ret = worker->job->worker(worker->job->payload, &worker->job->err);
-  worker->inside_cancellable_region = 0;
-  worker->state = Waiting;
-  napi_mbt_async_notify_event_loop(worker->job_id);
-  pthread_cleanup_pop(0);
+  for (;;) {
+    pthread_mutex_lock(&worker->lock);
+    while (!worker->has_job && !worker->shutdown) {
+      pthread_cond_wait(&worker->wake, &worker->lock);
+    }
+    if (worker->shutdown) {
+      worker->thread_exited = 1;
+      pthread_mutex_unlock(&worker->lock);
+      break;
+    }
+    struct job *job = worker->job;
+    int32_t job_id = worker->job_id;
+    pthread_mutex_unlock(&worker->lock);
+    pthread_cleanup_push(worker_cancelled, worker);
+    job->err = 0;
+    job->ret = job->worker(job->payload, &job->err);
+    pthread_cleanup_pop(0);
+    worker->inside_cancellable_region = 0;
+    pthread_mutex_lock(&worker->lock);
+    worker->has_job = 0;
+    worker->state = Waiting;
+    int exit_after = worker->cancel_sent;
+    if (exit_after) worker->thread_exited = 1;
+    pthread_mutex_unlock(&worker->lock);
+    napi_mbt_async_notify_event_loop(job_id);
+    if (exit_after) break;
+  }
   return NULL;
 }
 #else
@@ -146,15 +176,30 @@ MOONBIT_FFI_EXPORT void napi_mbt_async_worker_enter_idle(struct worker *worker) 
   worker->job = NULL;
 }
 MOONBIT_FFI_EXPORT int32_t napi_mbt_async_cancel_worker(struct worker *worker) {
+#ifdef _WIN32
   int32_t state = worker->state;
   if (state == Cancelled || state == Waiting) return CANCELLATION_STATUS_NEED_WAIT;
   worker->state = Cancelling;
   if (worker->job->cancel_handler) return worker->job->cancel_handler(worker->job->payload);
-#ifdef _WIN32
   if (CancelSynchronousIo(worker->id)) return CANCELLATION_STATUS_NEED_WAIT;
   return GetLastError() == ERROR_NOT_FOUND ? CANCELLATION_STATUS_RETRY_LATER : -1;
 #else
+  pthread_mutex_lock(&worker->lock);
+  int32_t state = worker->state;
+  if (state == Cancelled || state == Waiting) {
+    pthread_mutex_unlock(&worker->lock);
+    return CANCELLATION_STATUS_NEED_WAIT;
+  }
+  worker->state = Cancelling;
+  if (worker->job && worker->job->cancel_handler) {
+    int32_t (*handler)(void *) = worker->job->cancel_handler;
+    void *payload = worker->job->payload;
+    pthread_mutex_unlock(&worker->lock);
+    return handler(payload);
+  }
+  worker->cancel_sent = 1;
   int result = pthread_cancel(worker->id);
+  pthread_mutex_unlock(&worker->lock);
   if (result) { errno = result; return -1; }
   return CANCELLATION_STATUS_NEED_WAIT;
 #endif
@@ -166,22 +211,40 @@ MOONBIT_FFI_EXPORT int32_t napi_mbt_async_worker_check_cancellation_retry(struct
 }
 
 MOONBIT_FFI_EXPORT void napi_mbt_async_wake_worker(struct worker *worker, int32_t job_id, void *job) {
-#ifndef _WIN32
-  if (worker->thread_valid) pthread_join(worker->id, NULL);
-  worker->thread_valid = 0;
-#endif
+#ifdef _WIN32
   worker->job_id = job_id;
   worker->job = job ? JOB_HEADER(job) : NULL;
   worker->state = Running;
-#ifdef _WIN32
   SetEvent(worker->event);
 #else
-  if (worker->job) {
-    int status = pthread_create(&worker->id, NULL, worker_loop, worker);
-    if (status) {
-      worker->job->ret = -1; worker->job->err = status; worker->state = Waiting;
-      napi_mbt_async_notify_event_loop(job_id);
-    } else worker->thread_valid = 1;
+  pthread_mutex_lock(&worker->lock);
+  int exited = worker->thread_exited;
+  pthread_mutex_unlock(&worker->lock);
+  if (exited && worker->thread_valid) {
+    pthread_join(worker->id, NULL);
+    worker->thread_valid = 0;
+  }
+  pthread_mutex_lock(&worker->lock);
+  worker->job_id = job_id;
+  worker->job = job ? JOB_HEADER(job) : NULL;
+  worker->state = Running;
+  worker->has_job = worker->job != NULL;
+  if (worker->thread_valid) {
+    pthread_cond_signal(&worker->wake);
+    pthread_mutex_unlock(&worker->lock);
+  } else {
+    worker->cancel_sent = 0;
+    worker->thread_exited = 0;
+    pthread_mutex_unlock(&worker->lock);
+    if (worker->job) {
+      int status = pthread_create(&worker->id, NULL, worker_loop, worker);
+      if (status) {
+        worker->job->ret = -1; worker->job->err = status; worker->state = Waiting;
+        napi_mbt_async_notify_event_loop(job_id);
+      } else {
+        worker->thread_valid = 1;
+      }
+    }
   }
 #endif
 }
@@ -192,7 +255,16 @@ MOONBIT_FFI_EXPORT void napi_mbt_async_free_worker(struct worker *worker) {
   CloseHandle(worker->id);
   CloseHandle(worker->event);
 #else
-  if (worker->thread_valid) pthread_join(worker->id, NULL);
+  if (worker->thread_valid) {
+    pthread_mutex_lock(&worker->lock);
+    worker->shutdown = 1;
+    pthread_cond_signal(&worker->wake);
+    pthread_mutex_unlock(&worker->lock);
+    pthread_join(worker->id, NULL);
+    worker->thread_valid = 0;
+  }
+  pthread_cond_destroy(&worker->wake);
+  pthread_mutex_destroy(&worker->lock);
 #endif
   free(worker);
 }
@@ -264,8 +336,17 @@ MOONBIT_FFI_EXPORT struct worker *napi_mbt_async_spawn_worker(int32_t init_job_i
   worker->id = CreateThread(NULL, 0, worker_loop, worker, 0, NULL);
   if (!worker->id) { CloseHandle(worker->event); free(worker); return NULL; }
 #else
+  pthread_mutex_init(&worker->lock, NULL);
+  pthread_cond_init(&worker->wake, NULL);
+  worker->has_job = 1;
   int status = pthread_create(&worker->id, NULL, worker_loop, worker);
-  if (status) { free(worker); errno = status; return NULL; }
+  if (status) {
+    pthread_cond_destroy(&worker->wake);
+    pthread_mutex_destroy(&worker->lock);
+    free(worker);
+    errno = status;
+    return NULL;
+  }
   worker->thread_valid = 1;
 #endif
   return worker;
@@ -442,6 +523,8 @@ MOONBIT_FFI_EXPORT int32_t napi_mbt_event_waiter_get_events(struct napi_mbt_even
   napi_mbt_wmutex_lock(&waiter->lock);
   if (waiter->error) {
     int32_t err = waiter->error;
+    waiter->error = 0;
+    waiter->status = 0;
     napi_mbt_wmutex_unlock(&waiter->lock);
     SetLastError(err);
     return -1;

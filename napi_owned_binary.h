@@ -82,33 +82,22 @@ static int napi_mbt_write_owned_binary(
     size_t width = napi_mbt_binary_width(kind);
     if (length > SIZE_MAX / width) return 1002;
     void *data = NULL;
-    void *temporary = NULL;
     napi_value backing;
     napi_status status = napi_create_arraybuffer(env, length * width, &data, &backing);
     if (status != napi_ok) return (int)status;
     if (length) {
         if (kind == 0) {
-            temporary = malloc(length);
-            if (!temporary) return 1002;
-            int8_t *out = temporary; const int32_t *in = array;
+            int8_t *out = (int8_t *)data; const int32_t *in = (const int32_t *)array;
             for (size_t i = 0; i < length; ++i) out[i] = (int8_t)in[i];
-        } else if (kind == 2) {
-            temporary = malloc(length);
-            if (!temporary) return 1002;
-            memcpy(temporary, array, length);
         } else if (kind == 3) {
-            temporary = malloc(length * 2);
-            if (!temporary) return 1002;
-            int16_t *out = temporary; const int32_t *in = array;
+            int16_t *out = (int16_t *)data; const int32_t *in = (const int32_t *)array;
             for (size_t i = 0; i < length; ++i) out[i] = (int16_t)in[i];
         } else if (kind == 4) {
-            temporary = malloc(length * 2);
-            if (!temporary) return 1002;
-            uint16_t *out = temporary; const uint32_t *in = array;
+            uint16_t *out = (uint16_t *)data; const uint32_t *in = (const uint32_t *)array;
             for (size_t i = 0; i < length; ++i) out[i] = (uint16_t)in[i];
+        } else {
+            memcpy(data, array, length * width);
         }
-        memcpy(data, temporary ? temporary : array, length * width);
-        free(temporary);
     }
     if (kind == -1) { *result = backing; return (int)napi_ok; }
     return (int)napi_create_typedarray(env, (napi_typedarray_type)kind, length, backing, 0, result);

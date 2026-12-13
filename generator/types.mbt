@@ -178,7 +178,9 @@ fn ValueType::typescript(self : ValueType, input~ : Bool = false) -> String {
       if input {
         "Iterable<" + inner.typescript(input~) + ">"
       } else {
-        "IterableIterator<" + inner.typescript() + ">"
+        "(IterableIterator<" +
+        inner.typescript() +
+        "> & { close(): void; [Symbol.dispose](): void })"
       }
     EitherType(a, b) =>
       "(" + a.typescript(input~) + " | " + b.typescript(input~) + ")"
@@ -196,7 +198,7 @@ fn ValueType::typescript(self : ValueType, input~ : Bool = false) -> String {
         inner.typescript() +
         "> & { toReadableStream(options?: { signal?: AbortSignal }): ReadableStream<" +
         inner.typescript() +
-        "> })"
+        ">; [Symbol.asyncDispose](): Promise<void> })"
       }
     OwnedBinaryType(kind) => kind.javascript()
     Int64Type | UInt64Type => "bigint"
@@ -225,29 +227,19 @@ fn ValueType::typescript(self : ValueType, input~ : Bool = false) -> String {
       ") => " +
       ret.typescript(input~) +
       ")" +
-      (if input { "" } else { " & { dispose(): void }" }) +
+      (if input {
+        ""
+      } else {
+        " & { dispose(): void; [Symbol.dispose](): void }"
+      }) +
       ")"
     }
   }
 }
 
 ///|
-fn parse_value_type(
-  text : String,
-  location : String,
-  parameter : Bool,
-  runtime_alias~ : String = "napi",
-) -> ValueType raise {
-  let mut text = text.replace_all(old=" ", new="")
-  while text.has_prefix("(") && matching_paren(text) == text.length() - 1 {
-    let items = split_type_arguments(text[1:text.length() - 1].to_owned())
-    if items.length() > 1 {
-      return TupleType(
-        items.map(t => parse_value_type(t, location, true, runtime_alias~)),
-      )
-    }
-    text = text[1:text.length() - 1].to_owned()
-  }
+fn strip_runtime_alias(name : String, runtime_alias : String) -> String {
+  let mut text = name.replace_all(old=" ", new="")
   if !runtime_alias.is_empty() {
     let prefix = "@" + runtime_alias + "."
     if text.has_prefix(prefix) {
@@ -257,81 +249,22 @@ fn parse_value_type(
   if text.has_prefix("@napi.") {
     text = text[6:].to_owned()
   }
-  if text.has_prefix("(") {
-    let close = matching_paren(text)
-    if close > 0 && text[close + 1:].has_prefix("->") {
-      let args = text[1:close].to_owned()
-      let mut result = text[close + 3:].to_owned()
-      let throws = result.has_suffix("raise")
-      if throws {
-        result = result[:result.length() - 5].to_owned()
-      }
-      let params = split_type_arguments(args).map(t => {
-        parse_value_type(t, location, true, runtime_alias~)
-      })
-      return CallbackType(
-        params,
-        parse_value_type(result, location, false, runtime_alias~),
-        throws,
-      )
-    }
-  }
-  if text.has_suffix("?") {
-    let inner = parse_value_type(
-      text[:text.length() - 1].to_owned(),
-      location,
-      true,
-      runtime_alias~,
-    )
-    if inner is BufferViewType {
-      fail("\{location}: borrowed BufferView cannot be nested")
-    }
-    return OptionType(inner)
-  }
-  if text.has_prefix("NapiEither[") && text.has_suffix("]") {
-    let args = split_type_arguments(text[11:text.length() - 1].to_owned())
-    guard args is [left, right] else {
-      fail("\{location}: NapiEither requires two type arguments")
-    }
-    return EitherType(
-      parse_value_type(left, location, true, runtime_alias~),
-      parse_value_type(right, location, true, runtime_alias~),
-    )
-  }
-  if text.has_prefix("Map[") && text.has_suffix("]") {
-    let args = split_type_arguments(text[4:text.length() - 1].to_owned())
-    guard args is ["String", value] else {
-      fail("\{location}: exported Map keys must be String")
-    }
-    return MapType(parse_value_type(value, location, true, runtime_alias~))
-  }
-  for
-    prefix in [
-      "Option[", "Array[", "NapiSet[", "NapiIterator[", "NapiJsPromise[", "NapiAsyncIterator[",
-    ] {
-    if text.has_prefix(prefix) && text.has_suffix("]") {
-      let inner = parse_value_type(
-        text[prefix.length():text.length() - 1].to_owned(),
-        location,
-        true,
-        runtime_alias~,
-      )
-      if inner is BufferViewType {
-        fail("\{location}: borrowed BufferView cannot be nested")
-      }
-      return if prefix == "Option[" {
-        OptionType(inner)
-      } else if prefix == "NapiSet[" {
-        SetType(inner)
-      } else if prefix == "NapiIterator[" {
-        IteratorType(inner)
-      } else if prefix == "NapiJsPromise[" {
-        JsPromiseType(inner)
-      } else if prefix == "NapiAsyncIterator[" {
-        AsyncIteratorType(inner)
-      } else {
-        ArrayType(inner)
-      }
+  text
+}
+
+///|
+fn parse_simple_type_name(
+  raw : String,
+  location : String,
+  parameter : Bool,
+  runtime_alias : String,
+  self_type : String?,
+) -> ValueType raise {
+  let mut text = strip_runtime_alias(raw, runtime_alias)
+  if text == "Self" {
+    match self_type {
+      Some(resolved) => text = resolved
+      None => fail("\{location}: Self type is only valid on class members")
     }
   }
   match text {
@@ -375,6 +308,366 @@ fn parse_value_type(
 }
 
 ///|
+fn is_type_cst_node(kind : String) -> Bool {
+  match kind {
+    "tuple_type"
+    | "function_type"
+    | "parenthesized_type"
+    | "apply_type"
+    | "option_type"
+    | "qualified_type_identifier"
+    | "type_name"
+    | "type_identifier"
+    | "identifier"
+    | "trait_object_type" => true
+    _ => false
+  }
+}
+
+///|
+fn parse_error_annotation(node : @syntax.Node) -> (Bool, String?) {
+  let tokens = node.tokens()
+  if tokens.contains("noraise") {
+    return (false, None)
+  }
+  if tokens.contains("raise") || tokens.contains("!") {
+    let mut err_name : String? = None
+    for item in node.children() {
+      let k = item.kind()
+      if k == "qualified_type_identifier" ||
+        k == "type_identifier" ||
+        k == "identifier" ||
+        k == "apply_type" ||
+        k == "type_name" {
+        let name = item.tokens().join("")
+        if !name.is_empty() && name != "Error" {
+          err_name = Some(name)
+        }
+        break
+      }
+    }
+    return (true, err_name)
+  }
+  (false, None)
+}
+
+///|
+fn parse_return_type_error(ret_node : @syntax.Node) -> (Bool, String?) {
+  if child(ret_node, "error_annotation") is Some(err_node) {
+    return parse_error_annotation(err_node)
+  }
+  let type_children = ret_node
+    .children()
+    .filter(c => is_type_cst_node(c.kind()))
+  if type_children.length() >= 2 {
+    let err_name = type_children[1].tokens().join("")
+    return (
+      true,
+      if err_name.is_empty() || err_name == "Error" {
+        None
+      } else {
+        Some(err_name)
+      },
+    )
+  }
+  if type_children.length() == 1 {
+    let ret_tokens = ret_node.tokens()
+    let child_tokens = type_children[0].tokens()
+    if ret_tokens.length() > child_tokens.length() &&
+      ret_tokens[ret_tokens.length() - 1] == "!" {
+      return (true, None)
+    }
+  }
+  (false, None)
+}
+
+///|
+fn parse_type_node(
+  node : @syntax.Node,
+  location : String,
+  parameter : Bool,
+  runtime_alias~ : String = "napi",
+  self_type~ : String? = None,
+) -> ValueType raise {
+  let kind = node.kind()
+  match kind {
+    "type_annotation" | "return_type" => {
+      for item in node.children() {
+        if is_type_cst_node(item.kind()) {
+          return parse_type_node(
+            item,
+            location,
+            parameter,
+            runtime_alias~,
+            self_type~,
+          )
+        }
+      }
+      fail("\{location}: missing type in \{kind}")
+    }
+    "parenthesized_type" => {
+      let type_children = node
+        .children()
+        .filter(c => is_type_cst_node(c.kind()))
+      if type_children.length() == 1 {
+        return parse_type_node(
+          type_children[0],
+          location,
+          parameter,
+          runtime_alias~,
+          self_type~,
+        )
+      }
+      if type_children.length() > 1 {
+        return TupleType(
+          type_children.map(t => {
+            parse_type_node(t, location, true, runtime_alias~, self_type~)
+          }),
+        )
+      }
+      fail("\{location}: empty parenthesized type")
+    }
+    "tuple_type" => {
+      let items = node
+        .children()
+        .filter(c => is_type_cst_node(c.kind()))
+        .map(t => parse_type_node(t, location, true, runtime_alias~, self_type~))
+      if items.is_empty() {
+        fail("\{location}: empty tuple type")
+      }
+      TupleType(items)
+    }
+    "option_type" => {
+      let type_children = node
+        .children()
+        .filter(c => is_type_cst_node(c.kind()))
+      guard type_children.length() == 1 else {
+        fail("\{location}: malformed option type \{node.text()}")
+      }
+      let inner = parse_type_node(
+        type_children[0],
+        location,
+        true,
+        runtime_alias~,
+        self_type~,
+      )
+      if inner is BufferViewType {
+        fail("\{location}: borrowed BufferView cannot be nested")
+      }
+      OptionType(inner)
+    }
+    "function_type" => {
+      if node.tokens() is ["async", ..] {
+        fail("\{location}: async callback types are not supported")
+      }
+      let children = node.children()
+      let mut throws = false
+      let mut callback_err : String? = None
+      let mut ret_node : @syntax.Node? = None
+      let param_nodes : Array[@syntax.Node] = []
+      for item in children {
+        let k = item.kind()
+        if k == "error_annotation" {
+          let (t, e) = parse_error_annotation(item)
+          throws = t
+          if e is Some(_) {
+            callback_err = e
+          }
+        } else if k == "return_type" {
+          let (t, e) = parse_return_type_error(item)
+          if t {
+            throws = true
+          }
+          if e is Some(_) {
+            callback_err = e
+          }
+          ret_node = Some(item)
+        } else if k == "parameters" {
+          for p in item.children() {
+            if p.kind() == "parameter" {
+              for sub in p.children() {
+                if is_type_cst_node(sub.kind()) ||
+                  sub.kind() == "type_annotation" {
+                  param_nodes.push(sub)
+                  break
+                }
+              }
+            } else if is_type_cst_node(p.kind()) {
+              param_nodes.push(p)
+            }
+          }
+        } else if is_type_cst_node(k) {
+          param_nodes.push(item)
+        }
+      }
+      if callback_err is Some(en) {
+        fail(
+          "\{location}: callback types with named error \{en} are not supported; use generic `raise`",
+        )
+      }
+      // If grammar emits flat type children without a return_type wrapper,
+      // the last type child is the return type.
+      let resolved_ret = match ret_node {
+        Some(r) => r
+        None => {
+          guard !param_nodes.is_empty() else {
+            fail("\{location}: malformed function type \{node.text()}")
+          }
+          param_nodes.pop().unwrap()
+        }
+      }
+      let params = param_nodes.map(p => {
+        parse_type_node(p, location, true, runtime_alias~, self_type~)
+      })
+      let ret = parse_type_node(
+        resolved_ret,
+        location,
+        false,
+        runtime_alias~,
+        self_type~,
+      )
+      CallbackType(params, ret, throws)
+    }
+    "apply_type" => {
+      let mut name = ""
+      let args : Array[@syntax.Node] = []
+      for item in node.children() {
+        let k = item.kind()
+        if k == "type_arguments" {
+          for arg in item.children() {
+            if is_type_cst_node(arg.kind()) {
+              args.push(arg)
+            }
+          }
+        } else if name.is_empty() &&
+          (
+            k == "qualified_type_identifier" ||
+            k == "type_name" ||
+            k == "type_identifier" ||
+            k == "identifier"
+          ) {
+          name = strip_runtime_alias(item.tokens().join(""), runtime_alias)
+        }
+      }
+      if args.is_empty() {
+        return parse_simple_type_name(
+          if name.is_empty() {
+            node.tokens().join("")
+          } else {
+            name
+          },
+          location,
+          parameter,
+          runtime_alias,
+          self_type,
+        )
+      }
+      match name {
+        "NapiEither" => {
+          guard args is [left, right] else {
+            fail("\{location}: NapiEither requires two type arguments")
+          }
+          EitherType(
+            parse_type_node(left, location, true, runtime_alias~, self_type~),
+            parse_type_node(right, location, true, runtime_alias~, self_type~),
+          )
+        }
+        "Map" => {
+          guard args is [key_node, val_node] &&
+            key_node.tokens().join("") == "String" else {
+            fail("\{location}: exported Map keys must be String")
+          }
+          MapType(
+            parse_type_node(
+              val_node,
+              location,
+              true,
+              runtime_alias~,
+              self_type~,
+            ),
+          )
+        }
+        "Option"
+        | "Array"
+        | "NapiSet"
+        | "NapiIterator"
+        | "NapiJsPromise"
+        | "NapiAsyncIterator" => {
+          guard args is [inner_node] else {
+            fail("\{location}: \{name} requires one type argument")
+          }
+          let inner = parse_type_node(
+            inner_node,
+            location,
+            true,
+            runtime_alias~,
+            self_type~,
+          )
+          if inner is BufferViewType {
+            fail("\{location}: borrowed BufferView cannot be nested")
+          }
+          match name {
+            "Option" => OptionType(inner)
+            "NapiSet" => SetType(inner)
+            "NapiIterator" => IteratorType(inner)
+            "NapiJsPromise" => JsPromiseType(inner)
+            "NapiAsyncIterator" => AsyncIteratorType(inner)
+            _ => ArrayType(inner)
+          }
+        }
+        _ => {
+          let raw = node.tokens().join("")
+          fail("\{location}: unsupported or unresolved exported type \{raw}")
+        }
+      }
+    }
+    _ =>
+      parse_simple_type_name(
+        node.tokens().join(""),
+        location,
+        parameter,
+        runtime_alias,
+        self_type,
+      )
+  }
+}
+
+///|
+fn parse_value_type(
+  text : String,
+  location : String,
+  parameter : Bool,
+  runtime_alias~ : String = "napi",
+  self_type~ : String? = None,
+) -> ValueType raise {
+  let wrapper = "fn _(__x : " + text + ") -> Unit { () }"
+  let tree = @syntax.parse(wrapper)
+  if !tree.has_error() {
+    for def in tree.children() {
+      if def.kind() == "function_definition" &&
+        child(def, "parameters") is Some(params) {
+        for p in params.children() {
+          if p.kind() == "parameter" {
+            for sub in p.children() {
+              if sub.kind() == "type_annotation" || is_type_cst_node(sub.kind()) {
+                return parse_type_node(
+                  sub,
+                  location,
+                  parameter,
+                  runtime_alias~,
+                  self_type~,
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  parse_simple_type_name(text, location, parameter, runtime_alias, self_type)
+}
+
+///|
 pub(all) enum ParameterLabel {
   Positional
   Labeled
@@ -398,6 +691,24 @@ pub(all) enum TypeShape {
 pub(all) struct TypeDefinition {
   name : String
   shape : TypeShape
+  filename : String
+  line : Int32
+  documentation : Array[String]
+  tag_field : String
+  flat_enum : Bool
+  number_enum : Bool
+  is_error : Bool
+  single_constructor : Bool
+}
+
+///|
+pub(all) struct ParsedConst {
+  source_name : String
+  export_name : String
+  value_type : ValueType
+  ns : String?
+  ts_type : String?
+  skip_typescript : Bool
   filename : String
   line : Int32
   documentation : Array[String]

@@ -46,6 +46,7 @@
       "items": {
         "enum": [
           "win32-x64-msvc",
+          "win32-arm64-msvc",
           "darwin-x64",
           "darwin-arm64",
           "darwin-universal",
@@ -61,6 +62,10 @@
       "uniqueItems": true,
       "items": {
         "enum": [
+          "date",
+          "set",
+          "iterator",
+          "symbol",
           "promise",
           "threadsafe_function",
           "bigint",
@@ -225,6 +230,90 @@
     }
   },
   "allOf": [
+    {
+      "if": {
+        "required": [
+          "features"
+        ],
+        "properties": {
+          "features": {
+            "contains": {
+              "const": "date"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "napiVersion": {
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "features"
+        ],
+        "properties": {
+          "features": {
+            "contains": {
+              "const": "set"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "napiVersion": {
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "features"
+        ],
+        "properties": {
+          "features": {
+            "contains": {
+              "const": "iterator"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "napiVersion": {
+            "minimum": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "features"
+        ],
+        "properties": {
+          "features": {
+            "contains": {
+              "const": "symbol"
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "napiVersion": {
+            "minimum": 1
+          }
+        }
+      }
+    },
     {
       "if": {
         "required": [

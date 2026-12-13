@@ -14,6 +14,7 @@ async fn generate(
   check_package~ : Bool = true,
   emit_glue~ : Bool = false,
   for_build~ : Bool = false,
+  write~ : Bool = true,
 ) -> Generated {
   let dir = normalize_path(dir)
   let conf = config(dir)
@@ -79,12 +80,16 @@ async fn generate(
     }
   }
   for item in source.exports {
-    if seen.contains(item.export_name) {
+    let key = match item.ns {
+      Some(ns) => ns + "." + item.export_name
+      None => item.export_name
+    }
+    if seen.contains(key) {
       fail(
-        "\{item.filename}:\{item.line}: duplicate export name \{item.export_name} (first in \{seen[item.export_name]})",
+        "\{item.filename}:\{item.line}: duplicate export name \{key} (first in \{seen[key]})",
       )
     }
-    seen[item.export_name] = item.filename
+    seen[key] = item.filename
   }
   features.sort()
   let conf = { ..conf, features, }
@@ -218,18 +223,20 @@ async fn generate(
       out_pref + "index.d.mts",
     ])
   }
-  install_outputs(
-    dir,
-    if check && !check_package {
-      outputs.filter(output => output.0 != "package.json")
-    } else {
-      outputs
-    },
-    check,
-    removals~,
-  )
-  if !check && !for_build {
-    println("Generated \{exports.length()} N-API export(s).")
+  if write {
+    install_outputs(
+      dir,
+      if check && !check_package {
+        outputs.filter(output => output.0 != "package.json")
+      } else {
+        outputs
+      },
+      check,
+      removals~,
+    )
+    if !check && !for_build {
+      println("Generated \{exports.length()} N-API export(s).")
+    }
   }
   { config: conf, source, user_outputs, removals, runtime_alias, }
 }

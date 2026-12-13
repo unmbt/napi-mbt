@@ -6,7 +6,7 @@ async fn main {
   for i = 2; i < args.length(); {
     if [
         "--name", "--target", "--output-dir", "--runtime", "--out-dir", "--source-dir",
-        "--x64", "--arm64", "--output",
+        "--x64", "--arm64", "--output", "--from",
       ].contains(args[i]) {
       options[args[i]] = args[i + 1]
       continue i + 2
@@ -71,6 +71,8 @@ async fn main {
       }
     }
     "prepublish" => prepublish(dir, options.get("--target"))
+    "artifacts" =>
+      collect_artifacts(dir, options.get("--from"), options.get("--output-dir"))
     "universalize" =>
       universalize(
         dir,

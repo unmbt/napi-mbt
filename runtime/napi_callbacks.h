@@ -272,6 +272,25 @@ MOONBIT_FFI_EXPORT int napi_mbt_closure_new(napi_env env, void *callback, napi_m
     property.utf8name = "dispose";
     property.method = napi_mbt_closure_dispose;
     status = napi_define_properties(env, *result, 1, &property);
+    if (status == napi_ok) {
+        napi_value global = NULL, sym_ctor = NULL, sym_dispose = NULL;
+        napi_valuetype sym_type = napi_undefined;
+        napi_status sym_status = napi_get_global(env, &global);
+        if (sym_status == napi_ok) sym_status = napi_get_named_property(env, global, "Symbol", &sym_ctor);
+        if (sym_status == napi_ok) sym_status = napi_typeof(env, sym_ctor, &sym_type);
+        if (sym_status == napi_ok && sym_type == napi_function) {
+            sym_status = napi_get_named_property(env, sym_ctor, "dispose", &sym_dispose);
+            if (sym_status == napi_ok) sym_status = napi_typeof(env, sym_dispose, &sym_type);
+            if (sym_status == napi_ok && sym_type == napi_symbol) {
+                napi_property_descriptor sym_prop = {0};
+                sym_prop.name = sym_dispose;
+                sym_prop.method = napi_mbt_closure_dispose;
+                sym_prop.attributes = (napi_property_attributes)(napi_writable | napi_configurable);
+                sym_status = napi_define_properties(env, *result, 1, &sym_prop);
+            }
+        }
+        if (sym_status != napi_ok) status = sym_status;
+    }
     if (status != napi_ok) (void)napi_mbt_dispose_resource(resource);
     return (int)status;
 }

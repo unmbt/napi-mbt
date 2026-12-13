@@ -24,6 +24,42 @@ fn napi_directives(lines : Array[String]) -> Array[String] {
 }
 
 ///|
+fn snake_to_camel(name : String) -> String {
+  let out = StringBuilder()
+  let mut upper_next = false
+  let mut started = false
+  for c in name {
+    if c == '_' {
+      if started {
+        upper_next = true
+      } else {
+        out.write_char(c)
+      }
+    } else if upper_next {
+      if c >= 'a' && c <= 'z' {
+        out.write_char((c.to_int() - 32).unsafe_to_char())
+      } else {
+        out.write_char(c)
+      }
+      upper_next = false
+      started = true
+    } else {
+      out.write_char(c)
+      started = true
+    }
+  }
+  out.to_string()
+}
+
+///|
+fn apply_rename_all(name : String, style : String?) -> String {
+  match style {
+    Some("camelCase") => snake_to_camel(name)
+    _ => name
+  }
+}
+
+///|
 fn parse_directive_call(
   directive : String,
   location : String,
@@ -48,11 +84,36 @@ fn parse_directive_call(
 }
 
 ///|
+priv struct DocFunctionMeta {
+  mut export_name : String?
+  mut ns : String?
+  mut as_result : Bool
+  mut ts_args_type : String?
+  mut ts_return_type : String?
+  mut skip_typescript : Bool
+}
+
+///|
+fn default_doc_function_meta() -> DocFunctionMeta {
+  {
+    export_name: None,
+    ns: None,
+    as_result: false,
+    ts_args_type: None,
+    ts_return_type: None,
+    skip_typescript: false,
+  }
+}
+
+///|
 priv struct DocClassBuilder {
   name : String
   type_name : String
-  location : String
   mut construct : String?
+  mut finalizer : String?
+  rename_all : String?
+  ns : String?
+  skip_typescript : Bool
   methods : Array[(String, String)]
   static_methods : Array[(String, String)]
   properties : Array[ClassProperty]
@@ -107,44 +168,207 @@ fn upsert_property_accessor(
 }
 
 ///|
+fn parse_function_doc_meta(
+  node : @syntax.Node,
+  source_name : String,
+  location : String,
+) -> DocFunctionMeta raise {
+  let meta = default_doc_function_meta()
+  let directives = napi_directives(node.documentation())
+  for directive in directives {
+    if directive.is_empty() {
+      let default_name = match source_name.find("::") {
+        Some(sep) => snake_to_camel(source_name[sep + 2:].to_owned())
+        None => snake_to_camel(source_name)
+      }
+      if meta.export_name is Some(_) {
+        fail("\{location}: duplicate @napi export directive")
+      }
+      meta.export_name = Some(default_name)
+      continue
+    }
+    let (keyword, arg) = parse_directive_call(directive, location)
+    match keyword {
+      "fn" => {
+        if meta.export_name is Some(_) {
+          fail("\{location}: duplicate @napi fn directive")
+        }
+        let default_name = match source_name.find("::") {
+          Some(sep) => snake_to_camel(source_name[sep + 2:].to_owned())
+          None => snake_to_camel(source_name)
+        }
+        meta.export_name = Some(arg.unwrap_or(default_name))
+      }
+      "namespace" => {
+        guard arg is Some(ns) && valid_export(ns) else {
+          fail("\{location}: @napi namespace requires a valid identifier")
+        }
+        meta.ns = Some(ns)
+      }
+      "result" => {
+        if arg is Some(_) {
+          fail("\{location}: @napi result does not accept an argument")
+        }
+        meta.as_result = true
+      }
+      "ts_args_type" => {
+        guard arg is Some(text) else {
+          fail("\{location}: @napi ts_args_type requires a string literal")
+        }
+        meta.ts_args_type = Some(text)
+      }
+      "ts_return_type" => {
+        guard arg is Some(text) else {
+          fail("\{location}: @napi ts_return_type requires a string literal")
+        }
+        meta.ts_return_type = Some(text)
+      }
+      "skip_typescript" => {
+        if arg is Some(_) {
+          fail("\{location}: @napi skip_typescript does not accept an argument")
+        }
+        meta.skip_typescript = true
+      }
+      _ => ()
+    }
+  }
+  meta
+}
+
+///|
 fn collect_doc_directives(
   declarations : Map[String, (@syntax.Node, String)],
+  error_declarations : Map[String, (@syntax.Node, String)],
   functions : Map[String, (@syntax.Node, String)],
   json_classes : Array[ClassConfig],
   config_module_exports : String?,
-) -> (Array[ClassConfig], String?) raise {
+) -> (Array[ClassConfig], String?, Map[String, DocFunctionMeta]) raise {
   let builders : Map[String, DocClassBuilder] = Map([])
   let order : Array[String] = []
   let json_type_names = json_classes.map(c => c.type_name)
   let json_js_names = json_classes.map(c => c.name)
+  for _, entry in error_declarations {
+    let (node, filename) = entry
+    let location = "\{filename}:\{node.line()}"
+    for directive in napi_directives(node.documentation()) {
+      let (keyword, arg) = parse_directive_call(directive, location)
+      match keyword {
+        "rename_all" => {
+          guard arg is Some("camelCase") else {
+            fail(
+              "\{location}: @napi rename_all currently supports \"camelCase\"",
+            )
+          }
+        }
+        "tag" => {
+          guard arg is Some(t) && !t.is_empty() else {
+            fail("\{location}: @napi tag requires a non-empty string literal")
+          }
+        }
+        "flat" =>
+          if arg is Some(_) {
+            fail("\{location}: @napi flat does not accept an argument")
+          }
+        _ =>
+          fail(
+            "\{location}: unsupported @napi directive on suberror declaration: \{directive}",
+          )
+      }
+    }
+  }
   for type_name, entry in declarations {
     let (node, filename) = entry
     let location = "\{filename}:\{node.line()}"
     let directives = napi_directives(node.documentation())
+    let mut is_class = false
+    let mut class_js_name = type_name
+    let mut rename_all : String? = None
+    let mut ns_val : String? = None
+    let mut skip_typescript = false
     for directive in directives {
       let (keyword, arg) = parse_directive_call(directive, location)
-      if keyword != "class" {
+      match keyword {
+        "class" => {
+          if node.kind() != "struct_definition" {
+            fail("\{location}: @napi class is only valid on struct definitions")
+          }
+          if is_class {
+            fail("\{location}: duplicate @napi class on \{type_name}")
+          }
+          is_class = true
+          class_js_name = arg.unwrap_or(type_name)
+        }
+        "rename_all" => {
+          guard arg is Some("camelCase") else {
+            fail(
+              "\{location}: @napi rename_all currently supports \"camelCase\"",
+            )
+          }
+          rename_all = Some("camelCase")
+        }
+        "namespace" => {
+          guard arg is Some(ns) && valid_export(ns) else {
+            fail("\{location}: @napi namespace requires a valid identifier")
+          }
+          ns_val = Some(ns)
+        }
+        "skip_typescript" => {
+          if arg is Some(_) {
+            fail(
+              "\{location}: @napi skip_typescript does not accept an argument",
+            )
+          }
+          skip_typescript = true
+        }
+        "tag" =>
+          if node.kind() != "enum_definition" {
+            fail("\{location}: @napi tag is only valid on enum definitions")
+          } else {
+            guard arg is Some(t) && !t.is_empty() else {
+              fail("\{location}: @napi tag requires a non-empty string literal")
+            }
+          }
+        "flat" | "number_enum" =>
+          if node.kind() != "enum_definition" {
+            fail(
+              "\{location}: @napi \{keyword} is only valid on enum definitions",
+            )
+          } else if arg is Some(_) {
+            fail("\{location}: @napi \{keyword} does not accept an argument")
+          }
+        _ =>
+          fail(
+            "\{location}: unsupported @napi directive on type declaration: \{directive}",
+          )
+      }
+    }
+    if !is_class {
+      if ns_val is Some(_) {
         fail(
-          "\{location}: unsupported @napi directive on type declaration: \{directive}",
+          "\{location}: @napi namespace is only valid on @napi class, fn, or const",
         )
       }
-      if node.kind() != "struct_definition" {
-        fail("\{location}: @napi class is only valid on struct definitions")
+      if skip_typescript {
+        fail(
+          "\{location}: @napi skip_typescript is only valid on @napi class, fn, or const",
+        )
       }
-      if builders.contains(type_name) {
-        fail("\{location}: duplicate @napi class on \{type_name}")
-      }
-      let js_name = arg.unwrap_or(type_name)
-      if json_type_names.contains(type_name) || json_js_names.contains(js_name) {
+    }
+    if is_class {
+      if json_type_names.contains(type_name) ||
+        json_js_names.contains(class_js_name) {
         fail(
           "\{location}: cannot mix JSON classes config and @napi class directives for \{type_name}",
         )
       }
       builders[type_name] = {
-        name: js_name,
+        name: class_js_name,
         type_name,
-        location,
         construct: None,
+        finalizer: None,
+        rename_all,
+        ns: ns_val,
+        skip_typescript,
         methods: [],
         static_methods: [],
         properties: [],
@@ -153,6 +377,7 @@ fn collect_doc_directives(
     }
   }
   let mut doc_module_exports : String? = None
+  let fn_meta : Map[String, DocFunctionMeta] = Map([])
   for source_name, entry in functions {
     let (node, filename) = entry
     let location = "\{filename}:\{node.line()}"
@@ -167,7 +392,15 @@ fn collect_doc_directives(
         .any(attr => attr.tokens() is ["#", "export_name", ..])
       None => false
     }
+    let meta = parse_function_doc_meta(node, source_name, location)
+    let mut is_class_member = false
     for directive in directives {
+      if directive.is_empty() {
+        if has_export_name {
+          fail("\{location}: @napi cannot be combined with #export_name")
+        }
+        continue
+      }
       let (keyword, arg) = parse_directive_call(directive, location)
       if keyword == "module_exports" {
         if arg is Some(_) {
@@ -189,11 +422,20 @@ fn collect_doc_directives(
         doc_module_exports = Some(source_name)
         continue
       }
-      if !["constructor", "method", "static", "getter", "setter"].contains(
+      if [
+          "fn", "namespace", "result", "ts_args_type", "ts_return_type", "skip_typescript",
+        ].contains(keyword) {
+        if keyword == "fn" && has_export_name {
+          fail("\{location}: @napi fn cannot be combined with #export_name")
+        }
+        continue
+      }
+      if !["constructor", "method", "static", "getter", "setter", "finalize"].contains(
           keyword,
         ) {
         fail("\{location}: unknown @napi directive: \{directive}")
       }
+      is_class_member = true
       if has_export_name {
         fail(
           "\{location}: @napi class member directives cannot be combined with #export_name",
@@ -221,47 +463,103 @@ fn collect_doc_directives(
           if arg is Some(_) {
             fail("\{location}: @napi constructor does not accept an argument")
           }
+          if meta.as_result {
+            fail(
+              "\{location}: @napi result is not supported on @napi constructor",
+            )
+          }
           if builder.construct is Some(_) {
             fail("\{location}: duplicate @napi constructor on \{type_name}")
           }
           builder.construct = Some(source_name)
         }
+        "finalize" => {
+          if arg is Some(_) {
+            fail("\{location}: @napi finalize does not accept an argument")
+          }
+          if meta.as_result {
+            fail("\{location}: @napi result is not supported on @napi finalize")
+          }
+          if builder.finalizer is Some(_) {
+            fail("\{location}: duplicate @napi finalize on \{type_name}")
+          }
+          builder.finalizer = Some(source_name)
+        }
         "method" =>
-          builder.methods.push((arg.unwrap_or(raw_fn_name), source_name))
+          builder.methods.push(
+            (
+              arg.unwrap_or(apply_rename_all(raw_fn_name, builder.rename_all)),
+              source_name,
+            ),
+          )
         "static" =>
-          builder.static_methods.push((arg.unwrap_or(raw_fn_name), source_name))
-        "getter" =>
+          builder.static_methods.push(
+            (
+              arg.unwrap_or(apply_rename_all(raw_fn_name, builder.rename_all)),
+              source_name,
+            ),
+          )
+        "getter" => {
+          if meta.as_result {
+            fail("\{location}: @napi result is not supported on @napi getter")
+          }
           upsert_property_accessor(
             builder.properties,
-            arg.unwrap_or(strip_method_prefix(raw_fn_name, "get_")),
+            arg.unwrap_or(
+              apply_rename_all(
+                strip_method_prefix(raw_fn_name, "get_"),
+                builder.rename_all,
+              ),
+            ),
             source_name,
             true,
             location,
           )
-        "setter" =>
+        }
+        "setter" => {
+          if meta.as_result {
+            fail("\{location}: @napi result is not supported on @napi setter")
+          }
           upsert_property_accessor(
             builder.properties,
-            arg.unwrap_or(strip_method_prefix(raw_fn_name, "set_")),
+            arg.unwrap_or(
+              apply_rename_all(
+                strip_method_prefix(raw_fn_name, "set_"),
+                builder.rename_all,
+              ),
+            ),
             source_name,
             false,
             location,
           )
+        }
         _ => ()
       }
     }
+    if is_class_member {
+      if meta.export_name is Some(_) {
+        fail(
+          "\{location}: cannot combine @napi class member with @napi fn export",
+        )
+      }
+      if meta.ns is Some(_) {
+        fail("\{location}: @napi namespace is not valid on class members")
+      }
+    }
+    fn_meta[source_name] = meta
   }
   let merged = json_classes.copy()
   for type_name in order {
     let builder = builders[type_name]
-    guard builder.construct is Some(construct) else {
-      fail(
-        "\{builder.location}: @napi class \{type_name} requires a @napi constructor method",
-      )
-    }
+    // Factory-only classes (no @napi constructor) are supported when they
+    // expose at least one static factory or are returned by another export.
     merged.push({
       name: builder.name,
       type_name: builder.type_name,
-      construct,
+      construct: builder.construct,
+      finalizer: builder.finalizer,
+      ns: builder.ns,
+      skip_typescript: builder.skip_typescript,
       methods: builder.methods,
       static_methods: builder.static_methods,
       properties: builder.properties,
@@ -272,5 +570,5 @@ fn collect_doc_directives(
     (None, None) => None
     (Some(_), Some(_)) => fail("Duplicate moduleExports configuration")
   }
-  (merged, resolved_hook)
+  (merged, resolved_hook, fn_meta)
 }

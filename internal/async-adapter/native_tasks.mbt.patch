@@ -22,6 +22,29 @@ extern "c" fn napi_native_output(handle : NapiNativeTaskHandle) -> Bytes = "napi
 extern "c" fn napi_native_error(handle : NapiNativeTaskHandle, code : Bool) -> Bytes = "napi_mbt_native_error"
 
 ///|
+#borrow(handle)
+extern "c" fn napi_native_set_wake(
+  handle : NapiNativeTaskHandle,
+  token : Int32,
+  wake : FuncRef[(NapiEnv, Int32) -> Unit],
+) -> Unit = "napi_mbt_native_set_wake"
+
+///|
+let native_task_waiters : Map[Int32, @napi_mbt_async.Task] = Map([])
+
+///|
+let native_task_next_token : Ref[Int32] = Ref(0)
+
+///|
+fn napi_native_task_wake(env : NapiEnv, token : Int32) -> Unit {
+  if native_task_waiters.get(token) is Some(task) {
+    native_task_waiters.remove(token)
+    task.wake() catch { _ => () }
+    napi_async_tick_from_host(env)
+  }
+}
+
+///|
 /// Invoke a task registered in napi-mbt.json. Input and output are C-owned copies
 /// while running; cancellation requests cooperative termination and releases the
 /// caller immediately. The native work retains its storage until it exits.
@@ -32,7 +55,18 @@ pub async fn napi_native_task(name : String, input : Bytes) -> Bytes {
   let handle = napi_native_start(env, @utf8.encode(name), input, status)
   defer napi_native_close(handle)
   result_from_status(env, status.val, b"Starting registered native task")
-  while napi_native_status(handle) == 0 { @napi_mbt_tasks.sleep(1) }
+  if napi_native_status(handle) == 0 {
+    let mut token = native_task_next_token.val
+    native_task_next_token.val += 1
+    while native_task_waiters.contains(token) {
+      token = native_task_next_token.val
+      native_task_next_token.val += 1
+    }
+    native_task_waiters[token] = napi_async_get(env).scheduler.current_task()
+    defer { native_task_waiters.remove(token) }
+    napi_native_set_wake(handle, token, fn(e, t) { napi_native_task_wake(e, t) })
+    while napi_native_status(handle) == 0 { @napi_mbt_async.suspend() }
+  }
   match napi_native_status(handle) {
     1 => napi_native_output(handle)
     3 => raise napi_failure(11, Error, "ERR_NAPI_NATIVE_CANCELLED", "Native task cancelled")

@@ -1,5 +1,5 @@
 {
-  "runtimeTemplateVersion": "13",
+  "runtimeTemplateVersion": "15",
   "napiVersion": 7,
   "requiredNapiVersion": 7,
   "features": [
@@ -118,7 +118,8 @@
         "Node-API errors carry code, status and context; existing JS exceptions preserve identity.",
         "Argument conversion failure prevents business execution.",
         "Business errors use ERR_NAPI_CALL unless they already carry NapiError details."
-      ]
+      ],
+      "errorType": "NapiError"
     },
     {
       "sourceName": "roundtrip_bytes",

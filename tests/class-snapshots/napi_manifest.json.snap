@@ -48,25 +48,6 @@
     {
       "name": "Counter",
       "type": "Counter",
-      "constructor": {
-        "sourceName": "Counter::new",
-        "exportName": "class_0_construct",
-        "params": [
-          {
-            "name": "value",
-            "type": "Int"
-          }
-        ],
-        "ret": "Counter",
-        "throws": false,
-        "line": 4,
-        "filename": "lib.mbt",
-        "documentation": [],
-        "errors": [
-          "Node-API errors carry code, status and context; existing JS exceptions preserve identity.",
-          "Argument conversion failure prevents business execution."
-        ]
-      },
       "members": [
         {
           "name": "copy",
@@ -195,30 +176,30 @@
             ]
           }
         }
-      ]
-    },
-    {
-      "name": "Other",
-      "type": "Other",
+      ],
       "constructor": {
-        "sourceName": "Other::new",
-        "exportName": "class_1_construct",
+        "sourceName": "Counter::new",
+        "exportName": "class_0_construct",
         "params": [
           {
             "name": "value",
             "type": "Int"
           }
         ],
-        "ret": "Other",
+        "ret": "Counter",
         "throws": false,
-        "line": 20,
+        "line": 4,
         "filename": "lib.mbt",
         "documentation": [],
         "errors": [
           "Node-API errors carry code, status and context; existing JS exceptions preserve identity.",
           "Argument conversion failure prevents business execution."
         ]
-      },
+      }
+    },
+    {
+      "name": "Other",
+      "type": "Other",
       "members": [
         {
           "name": "value",
@@ -244,7 +225,26 @@
             ]
           }
         }
-      ]
+      ],
+      "constructor": {
+        "sourceName": "Other::new",
+        "exportName": "class_1_construct",
+        "params": [
+          {
+            "name": "value",
+            "type": "Int"
+          }
+        ],
+        "ret": "Other",
+        "throws": false,
+        "line": 20,
+        "filename": "lib.mbt",
+        "documentation": [],
+        "errors": [
+          "Node-API errors carry code, status and context; existing JS exceptions preserve identity.",
+          "Argument conversion failure prevents business execution."
+        ]
+      }
     }
   ],
   "nativeTasks": {},

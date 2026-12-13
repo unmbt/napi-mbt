@@ -91,6 +91,183 @@ pub fn NapiBufferView::store8(
 }
 
 ///|
+fn NapiBufferView::validate_range(
+  self : NapiBufferView,
+  offset : Int32,
+  width : Int32,
+) -> UnmanagedBuffer raise NapiError {
+  let (buf, len) = self.validate()
+  if offset < 0 || width < 0 || width > len - offset {
+    raise napi_failure(
+      1,
+      RangeError,
+      "ERR_NAPI_BUFFER_BOUNDS",
+      "Buffer view out of bounds",
+    )
+  }
+  buf
+}
+
+///|
+pub fn NapiBufferView::blit_to_bytes(
+  self : NapiBufferView,
+  offset~ : Int32 = 0,
+  length : Int32,
+) -> Bytes raise NapiError {
+  let buf = self.validate_range(offset, length)
+  buf.slice_to_bytes(offset, length)
+}
+
+///|
+pub fn NapiBufferView::copy_from_fixed_array(
+  self : NapiBufferView,
+  src : FixedArray[Byte],
+  offset~ : Int32 = 0,
+) -> Unit raise NapiError {
+  let src_len = src.length()
+  let buf = self.validate_range(offset, src_len)
+  buf.copy_from_fixed_bytes(offset, src, src_len)
+}
+
+///|
+pub fn NapiBufferView::load_u16_le(
+  self : NapiBufferView,
+  offset : Int32,
+) -> UInt32 raise NapiError {
+  self.validate_range(offset, 2).load_u16_le(offset)
+}
+
+///|
+pub fn NapiBufferView::load_i16_le(
+  self : NapiBufferView,
+  offset : Int32,
+) -> Int32 raise NapiError {
+  self.validate_range(offset, 2).load_i16_le(offset)
+}
+
+///|
+pub fn NapiBufferView::load_u32_le(
+  self : NapiBufferView,
+  offset : Int32,
+) -> UInt32 raise NapiError {
+  self.validate_range(offset, 4).load_u32_le(offset)
+}
+
+///|
+pub fn NapiBufferView::load_i32_le(
+  self : NapiBufferView,
+  offset : Int32,
+) -> Int32 raise NapiError {
+  self.validate_range(offset, 4).load_i32_le(offset)
+}
+
+///|
+pub fn NapiBufferView::load_u64_le(
+  self : NapiBufferView,
+  offset : Int32,
+) -> UInt64 raise NapiError {
+  self.validate_range(offset, 8).load_u64_le(offset)
+}
+
+///|
+pub fn NapiBufferView::load_i64_le(
+  self : NapiBufferView,
+  offset : Int32,
+) -> Int64 raise NapiError {
+  self.validate_range(offset, 8).load_i64_le(offset)
+}
+
+///|
+pub fn NapiBufferView::load_f32_le(
+  self : NapiBufferView,
+  offset : Int32,
+) -> Float raise NapiError {
+  self.validate_range(offset, 4).load_f32_le(offset)
+}
+
+///|
+pub fn NapiBufferView::load_f64_le(
+  self : NapiBufferView,
+  offset : Int32,
+) -> Double raise NapiError {
+  self.validate_range(offset, 8).load_f64_le(offset)
+}
+
+///|
+pub fn NapiBufferView::store_u16_le(
+  self : NapiBufferView,
+  offset : Int32,
+  val : UInt32,
+) -> Unit raise NapiError {
+  self.validate_range(offset, 2).store_u16_le(offset, val)
+}
+
+///|
+pub fn NapiBufferView::store_i16_le(
+  self : NapiBufferView,
+  offset : Int32,
+  val : Int32,
+) -> Unit raise NapiError {
+  self.validate_range(offset, 2).store_u16_le(offset, val.reinterpret_as_uint())
+}
+
+///|
+pub fn NapiBufferView::store_u32_le(
+  self : NapiBufferView,
+  offset : Int32,
+  val : UInt32,
+) -> Unit raise NapiError {
+  self.validate_range(offset, 4).store_u32_le(offset, val)
+}
+
+///|
+pub fn NapiBufferView::store_i32_le(
+  self : NapiBufferView,
+  offset : Int32,
+  val : Int32,
+) -> Unit raise NapiError {
+  self.validate_range(offset, 4).store_u32_le(offset, val.reinterpret_as_uint())
+}
+
+///|
+pub fn NapiBufferView::store_u64_le(
+  self : NapiBufferView,
+  offset : Int32,
+  val : UInt64,
+) -> Unit raise NapiError {
+  self.validate_range(offset, 8).store_u64_le(offset, val)
+}
+
+///|
+pub fn NapiBufferView::store_i64_le(
+  self : NapiBufferView,
+  offset : Int32,
+  val : Int64,
+) -> Unit raise NapiError {
+  self
+  .validate_range(offset, 8)
+  .store_u64_le(offset, val.reinterpret_as_uint64())
+}
+
+///|
+pub fn NapiBufferView::store_f32_le(
+  self : NapiBufferView,
+  offset : Int32,
+  val : Float,
+) -> Unit raise NapiError {
+  self.validate_range(offset, 4).store_f32_le(offset, val)
+}
+
+///|
+pub fn NapiBufferView::store_f64_le(
+  self : NapiBufferView,
+  offset : Int32,
+  val : Double,
+) -> Unit raise NapiError {
+  self.validate_range(offset, 8).store_f64_le(offset, val)
+}
+
+///|
 /// Invalidates a borrowed Buffer view after the callback returns.
 pub fn NapiBufferView::invalidate(self : NapiBufferView) -> Unit {
   if self.is_alive {

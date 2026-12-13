@@ -45,9 +45,11 @@ fn worker_snapshots(
   names : Array[String],
 ) -> Array[ParsedExport] raise {
   names.map(name => {
-    guard source.exports.iter().find_first(e => e.export_name == name)
+    guard source.exports
+      .iter()
+      .find_first(e => e.ns is None && e.export_name == name)
       is Some(item) else {
-      fail("workerTasks names an unknown export: " + name)
+      fail("workerTasks names an unknown top-level export: " + name)
     }
     if item.is_async {
       fail("workerTasks requires synchronous exports: " + name)
@@ -62,6 +64,7 @@ fn worker_snapshots(
     {
       ..item,
       export_name: "__napi_mbt_snapshot_" + name,
+      ns: None,
       return_type: TupleType(item.parameters.map(p => p.value_type)),
     }
   })

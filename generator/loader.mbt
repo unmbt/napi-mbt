@@ -6,6 +6,7 @@ fn loaders(
   version : Int32,
   workers~ : Bool = false,
   out_dir_depth~ : Int32 = 0,
+  error_guards~ : Array[String] = [],
 ) -> (String, String) {
   let name = Json(package_name + "-").stringify()
   let expected = Json(package_version).stringify()
@@ -35,7 +36,7 @@ fn loaders(
     $|  if (cause !== undefined) error.cause = cause;
     $|  return error;
     $|}
-    $|if (process.platform === 'win32' && process.arch === 'x64') {
+    $|if (process.platform === 'win32' && ['x64', 'arm64'].indexOf(process.arch) !== -1) {
     $|  target += '-msvc';
     $|} else if (process.platform === 'darwin' && ['x64', 'arm64'].indexOf(process.arch) !== -1) {
     $|  // Both Darwin architectures use the system C library.
@@ -123,6 +124,16 @@ fn loaders(
     "addon = require('./napi_workers.cjs')(addon, nativePath);\n"
   } else {
     body
+  }
+  let body = if error_guards.is_empty() {
+    body
+  } else {
+    let guards = error_guards
+      .map(err => {
+        "addon.is\{err} = function is\{err}(err) { return err instanceof Error && typeof err.code === 'string' && err.code.indexOf(\{Json(err + "::").stringify()}) === 0 && err.data !== null && typeof err.data === 'object'; };"
+      })
+      .join("\n")
+    body + guards + "\n"
   }
   let cjs = body + "module.exports = addon;\n"
   let esm = "import { createRequire as $napiRequire } from 'module';\nimport { fileURLToPath as $napiFileURL } from 'url';\nimport { dirname as $napiDirname } from 'path';\nconst $napiAddon = (() => {\nconst require = $napiRequire(import.meta.url);\nconst __dirname = $napiDirname($napiFileURL(import.meta.url));\n" +

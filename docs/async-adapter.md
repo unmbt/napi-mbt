@@ -24,18 +24,27 @@ public adapter package inside the isolated dependency exposes `Loop::new`,
 operation temporarily activates the correct context and restores the previous
 one. Reentering a main event loop while that context is active is rejected.
 
-Node's libuv timer drives one bounded scheduling round at a time. Immediately
-ready work yields between rounds; pending OS I/O is polled within two milliseconds
-and timer deadlines control the next wakeup. Idle environments have no active
-timer, allowing Node to exit. This baseline favors a simple, inspectable driver;
-the benchmark suite should measure scheduling latency and polling overhead.
-CPU-bound MoonBit code still occupies its JavaScript thread while executing.
+Newly submitted tasks execute an eager first poll on the active JS call frame so
+fast paths settle immediately without registering a libuv timer. Each bounded
+scheduling round drains immediately ready coroutines (up to a fixed step budget)
+before yielding with a zero-millisecond timer if ready work remains. Pending OS
+I/O wakes the host thread through an event-driven `uv_async_t` handle with no
+periodic polling timer, and registered `nativeTasks` wake their suspended
+coroutine directly from the libuv `napi_async_work` completion callback. Exact
+timer deadlines control scheduled sleeps, and idle environments keep neither an
+active timer nor a referenced `uv_async_t` handle so Node can exit cleanly.
+Promise settlement caches the environment's `Promise` constructor and a single C
+executor callback in C, tracking unsettled resolver references in an intrusive
+per-environment list for teardown without entering JavaScript. CPU-bound MoonBit
+code still occupies its JavaScript thread while executing.
 
 MoonBit code, finalizers and reference counts execute on the owning JS thread
-under the addon's recursive lock. Background workers only execute C I/O jobs.
-Windows cancels synchronous I/O with `CancelSynchronousIo`. POSIX enables deferred
-pthread cancellation only inside cancellable syscall regions and joins the job's
-thread before reuse. The adapter installs no process signal handlers and does not
+under the addon's recursive lock. Background workers only execute C I/O jobs and
+remain persistent across jobs on both Windows (`WaitForSingleObject`) and POSIX
+(`pthread_cond_wait`). Windows cancels synchronous I/O with
+`CancelSynchronousIo`. POSIX enables deferred pthread cancellation only inside
+cancellable syscall regions and only re-creates a worker thread after an actual
+cancellation. The adapter installs no process signal handlers and does not
 change Node's signal mask.
 
 Environment shutdown cancels tasks, keeps driving their cancellation cleanup,

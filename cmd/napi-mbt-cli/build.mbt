@@ -221,7 +221,6 @@ async fn build(
   if excluded.contains(@fs.realpath(dir)) {
     fail("Output directory must not be the project root")
   }
-  let inputs = input_snapshot(dir, excluded, conf~)
   let fallback = cache_fallback(dir)
   let cached = !no_cache && fallback is None
   if !no_cache && fallback is Some(reason) {
@@ -235,109 +234,172 @@ async fn build(
   )
   defer @async.protect_from_cancel(() => toolchain.close())
   timer.stage("toolchain")
-  let staging = normalize_path(@fs.tmpdir(prefix="napi-mbt-build-"))
-  defer @fs.remove(staging, recursive=true)
   let identity = cache_identity(dir, toolchain, target, mode)
   let partition = join_path(
     dir,
     ".napi-mbt/cache/" + adapter_checksum(stable_json(identity)),
   )
-  let workspace = if cached {
-    join_path(partition, "workspace")
-  } else {
-    staging
-  }
-  copy_build_workspace(dir, staging, [], excluded~)
-  let generated = generate(staging, false, for_build=true)
-  timer.stage("generate")
-  mkdirp(join_path(staging, ".napi-mbt/include"))
-  for name, text in @assets.files() {
-    if !name.has_prefix("template/") &&
-      !name.has_prefix("async/") &&
-      !name.has_prefix("workers/") {
-      write_text_file(join_path(staging, ".napi-mbt/" + name), text)
-    }
-  }
-  let runtime_dir : String? = if conf.runtime == "package" {
-    Some(stage_package_runtime(dir, staging, conf.napi_version))
+  let stat_index_path = join_path(partition, "stat-index.json")
+  let stat_index : StatIndex? = if cached {
+    Some(StatIndex::load(stat_index_path))
   } else {
     None
   }
-  let uses_async = conf.features.contains("async") ||
-    generated.source.features.contains("async")
-  if uses_async {
-    patch_async_dependency(
-      staging,
-      source_dir=conf.source_dir,
-      is_package_runtime=conf.runtime == "package",
-      runtime_dir~,
-      runtime_alias=generated.runtime_alias,
-    )
-  }
-  if !conf.native_tasks.is_empty() {
-    prepare_native_tasks(
-      staging,
-      source_dir=conf.source_dir,
-      is_package_runtime=conf.runtime == "package",
-      runtime_alias=generated.runtime_alias,
-    )
-  }
-  if uses_async {
-    let definition = join_path(staging, ".napi-mbt/node_api.def")
-    write_text_file(
-      definition,
-      read_text(definition) +
-      "\nuv_handle_size\nuv_handle_get_data\nuv_handle_set_data\nuv_async_init\nuv_async_send\nuv_timer_init\nuv_timer_start\nuv_timer_stop\nuv_ref\nuv_unref\nuv_close\n",
-    )
-  }
-  let staging_pkg_dir = source_path(staging, conf.source_dir)
-  if !windows() {
-    guard toolchain.report
-      is { "compiler": { "path": String(compiler), .. }, .. } else {
-      fail("Missing compiler diagnostic")
+  let inputs = input_snapshot(dir, excluded, conf~, stat_index?)
+  let raw_inputs_path = join_path(partition, "raw-inputs.json")
+  let cache_metadata_path = join_path(partition, "inputs.json")
+  let workspace_dir = join_path(partition, "workspace")
+  let inputs_digest = adapter_checksum(stable_json(inputs))
+  let warm_fast_path = if cached &&
+    @fs.exists(workspace_dir) &&
+    @fs.kind(workspace_dir, follow_symlink=false) == Directory &&
+    @fs.exists(raw_inputs_path) &&
+    validate_cache_metadata(cache_metadata_path) is Some(_) {
+    let raw_matches = try
+      read_text(raw_inputs_path).trim().to_owned() == inputs_digest
+    catch {
+      _ => false
     }
-    let package_text = read_text(join_path(staging_pkg_dir, "moon.pkg"))
-    let configured_exports = package_strings(
-      package_value(package_text, native_block(package_text), "exports"),
-    ) catch {
-      _ => []
-    }
-    // The ELF/Mach-O dynamic symbol table contains generated adapter names,
-    // not the JavaScript property names. A JS export called `read` is backed by
-    // `napi_mbt_adapter_read` and cannot interpose libc's `read`; only explicit
-    // native-link exports and generated native symbols belong in this check.
-    let native_exports = generated.source.native_exports()
-    native_exports.append(configured_exports)
-    validate_unix_export_symbols(compiler, dir, native_exports)
+    raw_matches &&
+    (if windows() {
+      @fs.exists(join_path(workspace_dir, ".napi-mbt/napi.lib"))
+    } else {
+      @fs.exists(join_path(workspace_dir, ".napi-mbt/cc"))
+    })
+  } else {
+    false
   }
-  prepare_package(staging, generated)
-  if !windows() {
-    guard toolchain.report
-      is { "compiler": { "path": String(compiler), .. }, .. } else {
-      fail("Missing compiler diagnostic")
+  let mut staging : String? = None
+  defer @async.protect_from_cancel(() => {
+    if staging is Some(tmp) && @fs.exists(tmp) {
+      @fs.remove(tmp, recursive=true)
     }
-    validate_package_compilers(staging, compiler)
-    let path = join_path(staging_pkg_dir, "moon.pkg")
-    let pkg = read_text(path)
-    write_text_file(
-      path,
-      package_set(
-        pkg,
-        native_block(pkg),
-        "cc",
-        Json(join_path(workspace, ".napi-mbt/cc")).stringify(),
-      ),
-    )
+  })
+  let workspace = if cached {
+    workspace_dir
+  } else {
+    let tmp = normalize_path(@fs.tmpdir(prefix="napi-mbt-build-"))
+    staging = Some(tmp)
+    tmp
   }
-  if cached {
-    for path in [join_path(dir, ".napi-mbt/cache"), partition, workspace] {
-      if @fs.exists(path) && @fs.kind(path, follow_symlink=false) != Directory {
-        fail("Build cache must contain real directories")
+  let generated = if warm_fast_path {
+    let gen = generate(dir, false, for_build=true, write=false)
+    timer.stage("generate")
+    println("[napi-mbt] cache workspace: " + workspace)
+    gen
+  } else {
+    let stage = match staging {
+      Some(tmp) => tmp
+      None => {
+        let tmp = normalize_path(@fs.tmpdir(prefix="napi-mbt-build-"))
+        staging = Some(tmp)
+        tmp
       }
     }
-    mkdirp(partition)
-    sync_cache_tree(staging, workspace, join_path(partition, "inputs.json"))
-    println("[napi-mbt] cache workspace: " + workspace)
+    copy_build_workspace(dir, stage, [], excluded~)
+    let generated = generate(stage, false, for_build=true)
+    timer.stage("generate")
+    mkdirp(join_path(stage, ".napi-mbt/include"))
+    for name, text in @assets.files() {
+      if !name.has_prefix("template/") &&
+        !name.has_prefix("async/") &&
+        !name.has_prefix("workers/") {
+        write_text_file(join_path(stage, ".napi-mbt/" + name), text)
+      }
+    }
+    let runtime_dir : String? = if conf.runtime == "package" {
+      Some(stage_package_runtime(dir, stage, conf.napi_version))
+    } else {
+      None
+    }
+    if runtime_dir is Some(rdir) &&
+      generated.source.classes.any(c => c.finalizer is Some(_)) {
+      let lifecycle = join_path(rdir, "napi_lifecycle.h")
+      if !@fs.exists(lifecycle) ||
+        !read_text(lifecycle).contains("napi_mbt_class_wrap_finalized") {
+        fail(
+          "@napi finalize requires unmbt/napi-mbt runtime with class finalizer support (upgrade unmbt/napi-mbt or use runtime: \"vendored\")",
+        )
+      }
+    }
+    let uses_async = conf.features.contains("async") ||
+      generated.source.features.contains("async")
+    if uses_async {
+      patch_async_dependency(
+        stage,
+        source_dir=conf.source_dir,
+        is_package_runtime=conf.runtime == "package",
+        runtime_dir~,
+        runtime_alias=generated.runtime_alias,
+      )
+    }
+    if !conf.native_tasks.is_empty() {
+      prepare_native_tasks(
+        stage,
+        source_dir=conf.source_dir,
+        is_package_runtime=conf.runtime == "package",
+        runtime_alias=generated.runtime_alias,
+      )
+    }
+    if uses_async {
+      let definition = join_path(stage, ".napi-mbt/node_api.def")
+      write_text_file(
+        definition,
+        read_text(definition) +
+        "\nuv_handle_size\nuv_handle_get_data\nuv_handle_set_data\nuv_async_init\nuv_async_send\nuv_timer_init\nuv_timer_start\nuv_timer_stop\nuv_ref\nuv_unref\nuv_close\n",
+      )
+    }
+    let staging_pkg_dir = source_path(stage, conf.source_dir)
+    if !windows() {
+      guard toolchain.report
+        is { "compiler": { "path": String(compiler), .. }, .. } else {
+        fail("Missing compiler diagnostic")
+      }
+      let package_text = read_text(join_path(staging_pkg_dir, "moon.pkg"))
+      let configured_exports = package_strings(
+        package_value(package_text, native_block(package_text), "exports"),
+      ) catch {
+        _ => []
+      }
+      // The ELF/Mach-O dynamic symbol table contains generated adapter names,
+      // not the JavaScript property names. A JS export called `read` is backed by
+      // `napi_mbt_adapter_read` and cannot interpose libc's `read`; only explicit
+      // native-link exports and generated native symbols belong in this check.
+      let native_exports = generated.source.native_exports()
+      native_exports.append(configured_exports)
+      validate_unix_export_symbols(compiler, dir, native_exports)
+    }
+    prepare_package(stage, generated)
+    if !windows() {
+      guard toolchain.report
+        is { "compiler": { "path": String(compiler), .. }, .. } else {
+        fail("Missing compiler diagnostic")
+      }
+      validate_package_compilers(stage, compiler)
+      let path = join_path(staging_pkg_dir, "moon.pkg")
+      let pkg = read_text(path)
+      write_text_file(
+        path,
+        package_set(
+          pkg,
+          native_block(pkg),
+          "cc",
+          Json(join_path(workspace, ".napi-mbt/cc")).stringify(),
+        ),
+      )
+    }
+    if cached {
+      for path in [join_path(dir, ".napi-mbt/cache"), partition, workspace] {
+        if @fs.exists(path) && @fs.kind(path, follow_symlink=false) != Directory {
+          fail("Build cache must contain real directories")
+        }
+      }
+      mkdirp(partition)
+      sync_cache_tree(stage, workspace, cache_metadata_path)
+      write_text_file(raw_inputs_path, inputs_digest + "\n")
+      println("[napi-mbt] cache workspace: " + workspace)
+    }
+    generated
   }
   if windows() {
     guard toolchain.librarian is Some(lib) else {
@@ -354,7 +416,8 @@ async fn build(
           [
             "/DEF:" + join_path(workspace, ".napi-mbt/node_api.def"),
             "/OUT:" + join_path(workspace, ".napi-mbt/napi.lib"),
-            "/MACHINE:X64",
+            "/MACHINE:" +
+            (if target == "win32-arm64-msvc" { "ARM64" } else { "X64" }),
           ],
           workspace,
         ),
@@ -468,11 +531,16 @@ async fn build(
     None
   }
   if package_before != package_after ||
-    input_snapshot(dir, excluded, conf~) != inputs ||
+    input_snapshot(dir, excluded, conf~, stat_index?) != inputs ||
     cache_identity(dir, toolchain, target, mode) != identity {
     fail(
       "Project inputs changed during build; retry to preserve the previous artifacts",
     )
+  }
+  if stat_index is Some(index) {
+    index.save(stat_index_path) catch {
+      _ => ()
+    }
   }
   let destination = join_path(output, "napi_mbt.node")
   let backup = pending + ".previous"

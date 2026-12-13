@@ -172,6 +172,82 @@ async fn initialize(
       #|      - run: pnpm test
       #|
     files[".github/workflows/build.yml"] = workflow
+    if with_release {
+      let release_workflow =
+        #|name: Release
+        #|on:
+        #|  push:
+        #|    tags: ['v*']
+        #|jobs:
+        #|  build:
+        #|    strategy:
+        #|      fail-fast: false
+        #|      matrix:
+        #|        include:
+        #|          - os: ubuntu-24.04
+        #|            target: linux-x64-gnu
+        #|          - os: ubuntu-24.04-arm
+        #|            target: linux-arm64-gnu
+        #|          - os: macos-15
+        #|            target: darwin-arm64
+        #|          - os: windows-2025
+        #|            target: win32-x64-msvc
+        #|    runs-on: ${{ matrix.os }}
+        #|    steps:
+        #|      - uses: actions/checkout@v4
+        #|      - uses: hustcer/setup-moonbit@v1
+        #|        with:
+        #|          version: '1.0.0-rc1+3c0520448'
+        #|          core-version: '1.0.0-rc1+3c0520448'
+        #|      - run: moon install unmbt/napi-mbt/cmd/napi-mbt-cli
+        #|      - name: Add Moon binaries to PATH (Unix)
+        #|        if: runner.os != 'Windows'
+        #|        shell: bash
+        #|        run: echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+        #|      - name: Add Moon binaries to PATH (Windows)
+        #|        if: runner.os == 'Windows'
+        #|        shell: pwsh
+        #|        run: echo "$env:USERPROFILE\.moon\bin" >> $env:GITHUB_PATH
+        #|      - run: napi-mbt-cli build --release --target ${{ matrix.target }}
+        #|      - uses: actions/upload-artifact@v4
+        #|        with:
+        #|          name: artifacts-${{ matrix.target }}
+        #|          path: artifacts/${{ matrix.target }}/napi_mbt.node
+        #|  publish:
+        #|    needs: [build]
+        #|    runs-on: ubuntu-24.04
+        #|    permissions:
+        #|      contents: read
+        #|      id-token: write
+        #|    steps:
+        #|      - uses: actions/checkout@v4
+        #|      - uses: actions/download-artifact@v4
+        #|        with:
+        #|          pattern: artifacts-*
+        #|          path: downloaded-artifacts
+        #|      - uses: hustcer/setup-moonbit@v1
+        #|        with:
+        #|          version: '1.0.0-rc1+3c0520448'
+        #|          core-version: '1.0.0-rc1+3c0520448'
+        #|      - run: moon install unmbt/napi-mbt/cmd/napi-mbt-cli
+        #|      - shell: bash
+        #|        run: echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+        #|      - run: napi-mbt-cli artifacts --from downloaded-artifacts
+        #|      - run: napi-mbt-cli prepublish
+        #|      - uses: actions/setup-node@v4
+        #|        with:
+        #|          node-version: '24'
+        #|          registry-url: 'https://registry.npmjs.org'
+        #|      - run: |
+        #|          for dir in npm/*; do
+        #|            (cd "$dir" && npm publish --provenance --access public)
+        #|          done
+        #|          npm publish --provenance --access public
+        #|        env:
+        #|          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        #|
+      files[".github/workflows/release.yml"] = release_workflow
+    }
   }
   if !force {
     let names = files.keys().to_array()

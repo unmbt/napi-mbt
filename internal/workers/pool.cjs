@@ -66,6 +66,7 @@ module.exports = function (native, binary) {
         if (typeof remote.name === 'string') error.name = remote.name;
         if (typeof remote.stack === 'string') error.stack = remote.stack;
         if (remote.code !== undefined) error.code = remote.code;
+        if (remote.data !== undefined) error.data = remote.data;
         settle(job, true, error);
       }
       dispatch();

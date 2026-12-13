@@ -28,6 +28,12 @@ extern "c" fn napi_async_attach(
 extern "c" fn napi_async_schedule(env : NapiEnv) -> Int32 = "napi_mbt_async_schedule"
 
 ///|
+extern "c" fn napi_async_drive(env : NapiEnv) -> Int32 = "napi_mbt_async_drive"
+
+///|
+extern "c" fn napi_async_tick_from_host(env : NapiEnv) -> Unit = "napi_mbt_async_tick_from_host"
+
+///|
 extern "c" fn napi_async_closing(env : NapiEnv) -> Bool = "napi_mbt_async_closing"
 
 ///|
@@ -35,27 +41,53 @@ extern "c" fn napi_current_env() -> NapiEnv = "napi_mbt_current_env"
 
 ///|
 pub fn napi_async_spawn(task : async () -> Unit) -> @napi_mbt_async.Task raise {
-  napi_async_submit(napi_current_env(), task)
+  let env = napi_current_env()
+  let handle = napi_async_submit_raw(env, task)
+  result_from_status(env, napi_async_drive(env), b"Driving async task")
+  handle
 }
 
 ///|
 fn napi_async_tick(state : NapiAsyncState, closing : Bool) -> Int32 {
+  if state.scheduler.is_closed() {
+    return -2
+  }
   try {
     if closing && !state.cancelled { state.cancelled = true; state.scheduler.cancel_all() }
     let pending = state.scheduler.step()
     if closing && pending == 0 { state.scheduler.close(); -2 } else { state.scheduler.next_wake() }
   } catch {
-    error => { eprintln("napi-mbt async scheduler: \{error}"); 2 }
+    error => {
+      eprintln("napi-mbt async scheduler: \{error}")
+      if closing {
+        if state.scheduler.is_closed() {
+          -2
+        } else {
+          // Only release libuv handles (-2) once EmbeddedLoop::close() succeeds
+          // and has joined the background event-waiter thread.
+          let mut closed = false
+          try {
+            state.scheduler.close()
+            closed = true
+          } catch { _ => () }
+          if closed { -2 } else { 2 }
+        }
+      } else {
+        2
+      }
+    }
   }
 }
 
 ///|
-fn napi_async_submit(env : NapiEnv, task : async () -> Unit) -> @napi_mbt_async.Task raise {
+fn napi_async_submit_raw(env : NapiEnv, task : async () -> Unit) -> @napi_mbt_async.Task raise {
   if napi_async_closing(env) { raise napi_failure(1004, Error, "ERR_NAPI_ENV_CLOSED", "Starting asynchronous task") }
   let state = if napi_async_has(env) { napi_async_get(env) } else {
     let state = { scheduler: @napi_mbt_async.Loop::new(), cancelled: false }
-    errdefer { state.scheduler.close() catch { _ => () } }
+    let mut attached = false
+    errdefer { if !attached { state.scheduler.close() catch { _ => () } } }
     result_from_status(env, napi_async_attach(env, state, fn(state, closing) { napi_async_tick(state, closing) }), b"Attaching async scheduler")
+    attached = true
     state.scheduler.enable_wakeup(
       napi_async_wakeup_fn(),
       napi_async_wakeup_ctx(env),
@@ -71,7 +103,12 @@ fn napi_async_submit(env : NapiEnv, task : async () -> Unit) -> @napi_mbt_async.
     }
     state
   }
-  let handle = state.scheduler.submit(task)
+  state.scheduler.submit(task)
+}
+
+///|
+fn napi_async_submit(env : NapiEnv, task : async () -> Unit) -> @napi_mbt_async.Task raise {
+  let handle = napi_async_submit_raw(env, task)
   result_from_status(env, napi_async_schedule(env), b"Scheduling async task")
   handle
 }
@@ -88,62 +125,64 @@ priv struct NapiAsyncCall {
 }
 
 ///|
-// Node-API provides no release operation for an unsettled napi_deferred.
-// Own JS resolver references instead so worker teardown can release them
-// without entering JavaScript or settling a Promise in a closing environment.
+priv type NapiAsyncPromiseHandle
+
+///|
+// Lightweight C-owned resolver references tracked per environment so worker
+// teardown releases them without entering JavaScript or creating per-call
+// MoonBit closure/callback resources.
 priv struct NapiAsyncPromise {
-  mut promise : NapiValue
-  mut resolve : NapiCallback?
-  mut reject : NapiCallback?
-  mut accepting : Bool
+  promise : NapiValue
+  handle : NapiAsyncPromiseHandle
   mut settled : Bool
 }
 
 ///|
-#borrow(result)
-extern "c" fn napi_async_promise_create(env : NapiEnv, executor : NapiValue, result : Ref[NapiValue]) -> Int32 = "napi_mbt_async_promise_create"
+#borrow(promise_out, status_out)
+extern "c" fn napi_async_promise_new_raw(
+  env : NapiEnv,
+  promise_out : Ref[NapiValue],
+  status_out : Ref[Int32],
+) -> NapiAsyncPromiseHandle = "napi_mbt_async_promise_new"
+
+///|
+#borrow(handle)
+extern "c" fn napi_async_promise_dispose_raw(handle : NapiAsyncPromiseHandle) -> Unit = "napi_mbt_async_promise_dispose"
+
+///|
+#borrow(handle)
+extern "c" fn napi_async_promise_settle_raw(
+  env : NapiEnv,
+  handle : NapiAsyncPromiseHandle,
+  value : NapiValue,
+  reject : Bool,
+) -> Int32 = "napi_mbt_async_promise_settle"
 
 ///|
 fn NapiAsyncPromise::dispose(self : NapiAsyncPromise) -> Unit {
-  let resolve = self.resolve
-  let reject = self.reject
-  self.resolve = None
-  self.reject = None
-  self.accepting = false
   self.settled = true
-  if resolve is Some(callback) { callback.dispose() catch { _ => () } }
-  if reject is Some(callback) { callback.dispose() catch { _ => () } }
+  napi_async_promise_dispose_raw(self.handle)
 }
 
 ///|
 fn napi_async_promise_new(env : NapiEnv) -> NapiAsyncPromise raise {
-  let state : NapiAsyncPromise = { promise: moonbit_dummy_napi_value(), resolve: None, reject: None, accepting: true, settled: false }
-  errdefer state.dispose()
-  defer { state.accepting = false }
-  let executor = napi_closure_new(env, fn(env, args) {
-    try {
-      if !state.accepting { raise napi_failure(1, TypeError, "ERR_NAPI_PROMISE_EXECUTOR", "Promise executor invoked outside construction") }
-      state.accepting = false
-      args.require(2)
-      state.resolve = Some(NapiCallback::new(env, args.get(env, 0)))
-      state.reject = Some(NapiCallback::new(env, args.get(env, 1)))
-      set_Unit(env, ())
-    } catch { error => { throw_napi_error(env, error); moonbit_dummy_napi_value() } }
-  })
-  let result = Ref(moonbit_dummy_napi_value())
-  result_from_status(env, napi_async_promise_create(env, executor, result), b"Constructing async Promise")
-  if state.resolve is None || state.reject is None { raise napi_failure(1, TypeError, "ERR_NAPI_PROMISE_EXECUTOR", "Promise constructor did not provide resolvers") }
-  state.promise = result.val
-  state
+  let promise = Ref(moonbit_dummy_napi_value())
+  let status = Ref(0)
+  let handle = napi_async_promise_new_raw(env, promise, status)
+  if status.val == 1008 {
+    raise napi_failure(1, TypeError, "ERR_NAPI_PROMISE_EXECUTOR", "Promise constructor did not provide resolvers")
+  }
+  result_from_status(env, status.val, b"Constructing async Promise")
+  { promise: promise.val, handle, settled: false }
 }
 
 ///|
 fn NapiAsyncPromise::settle(self : NapiAsyncPromise, env : NapiEnv, value : NapiValue, reject~ : Bool) -> Unit raise {
   if self.settled { raise napi_failure(1, Error, "ERR_NAPI_PROMISE_SETTLED", "Promise has already settled") }
   self.settled = true
-  defer self.dispose()
-  guard (if reject { self.reject } else { self.resolve }) is Some(callback) else { raise napi_failure(1, Error, "ERR_NAPI_PROMISE_EXECUTOR", "Missing Promise resolver") }
-  ignore(callback.call_argv([value]))
+  let status = napi_async_promise_settle_raw(env, self.handle, value, reject)
+  if status == 1009 { raise napi_failure(1, Error, "ERR_NAPI_PROMISE_SETTLED", "Promise has already settled") }
+  result_from_status(env, status, b"Settling async Promise")
 }
 
 ///|
@@ -215,7 +254,7 @@ fn NapiAsyncCall::abort(self : NapiAsyncCall) -> Unit {
   } catch { error => self.reject(error) }
   if task is Some(task) {
     task.cancel() catch { error => { eprintln("napi-mbt: cancelling task: \{error}") } }
-    ignore(napi_async_schedule(self.env))
+    ignore(napi_async_drive(self.env))
   }
   self.cleanup()
 }
@@ -244,12 +283,14 @@ fn napi_async_call_new(env : NapiEnv) -> NapiAsyncCall raise {
 ///|
 fn NapiAsyncCall::start(self : NapiAsyncCall, work : async () -> NapiValue) -> Unit raise {
   if self.promise.settled { return }
-  self.task = Some(napi_async_submit(self.env, () => {
+  let task = napi_async_submit_raw(self.env, () => {
     defer self.cleanup()
     if self.promise.settled || napi_async_closing(self.env) { return }
     try {
       let result = work()
       if !self.promise.settled && !napi_async_closing(self.env) { self.promise.settle(self.env, result, reject=false) }
     } catch { error => self.reject(error) }
-  }))
+  })
+  self.task = Some(task)
+  result_from_status(self.env, napi_async_drive(self.env), b"Driving async task")
 }

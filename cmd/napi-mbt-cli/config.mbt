@@ -1,7 +1,7 @@
 ///|
 let supported_targets : Array[String] = [
-  "win32-x64-msvc", "darwin-x64", "darwin-arm64", "darwin-universal", "linux-x64-gnu",
-  "linux-arm64-gnu", "linux-x64-musl", "linux-arm64-musl",
+  "win32-x64-msvc", "win32-arm64-msvc", "darwin-x64", "darwin-arm64", "darwin-universal",
+  "linux-x64-gnu", "linux-arm64-gnu", "linux-x64-musl", "linux-arm64-musl",
 ]
 
 ///|

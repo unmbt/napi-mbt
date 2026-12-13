@@ -73,16 +73,14 @@ async fn prepare_native_tasks(
   let pkg_dir = source_path(workspace, source_dir)
   let path = join_path(pkg_dir, "moon.pkg")
   let source = read_text(path)
-  let (source, package_alias) = ensure_package_import(
-    source, "moonbitlang/async", "napi_mbt_tasks",
-  )
   let (source, utf8_alias) = ensure_package_import(
     source, "moonbitlang/core/encoding/utf8", "napi_mbt_utf8",
   )
   write_text_file(path, source)
-  let mut content = @assets.files()["async/native_tasks.mbt"]
-    .replace_all(old="@napi_mbt_tasks", new="@" + package_alias)
-    .replace_all(old="@utf8.", new="@" + utf8_alias + ".")
+  let mut content = @assets.files()["async/native_tasks.mbt"].replace_all(
+    old="@utf8.",
+    new="@" + utf8_alias + ".",
+  )
   if is_package_runtime {
     content = qualify_runtime_symbols(content, "@" + runtime_alias + ".")
   }

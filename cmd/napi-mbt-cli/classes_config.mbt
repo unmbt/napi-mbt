@@ -69,7 +69,10 @@ fn class_configurations(value : Json?) -> Array[@generator.ClassConfig] raise {
     {
       name,
       type_name,
-      construct,
+      construct: Some(construct),
+      finalizer: None,
+      ns: None,
+      skip_typescript: false,
       properties,
       methods: members(items.get("methods")),
       static_methods: members(items.get("staticMethods")),

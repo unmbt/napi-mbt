@@ -325,6 +325,25 @@ NAPI_MBT_EXPORT napi_value napi_register_module_v1(napi_env env, napi_value expo
     class_0_status = napi_define_properties(env, target, 1, property);
     if (class_0_status != napi_ok) return napi_mbt_registration_error(env, class_0_status, previous, "Defining class member");
   }
+  {
+    napi_value sym_global = NULL, sym_ctor = NULL, sym_dispose = NULL;
+    napi_valuetype sym_type = napi_undefined;
+    napi_status sym_status = napi_get_global(env, &sym_global);
+    if (sym_status == napi_ok) sym_status = napi_get_named_property(env, sym_global, "Symbol", &sym_ctor);
+    if (sym_status == napi_ok) sym_status = napi_typeof(env, sym_ctor, &sym_type);
+    if (sym_status == napi_ok && sym_type == napi_function) {
+      sym_status = napi_get_named_property(env, sym_ctor, "dispose", &sym_dispose);
+      if (sym_status == napi_ok) sym_status = napi_typeof(env, sym_dispose, &sym_type);
+      if (sym_status == napi_ok && sym_type == napi_symbol) {
+        napi_property_descriptor sym_prop = {0};
+        sym_prop.name = sym_dispose;
+        sym_prop.method = napi_mbt_dispose_callback_0;
+        sym_prop.attributes = (napi_property_attributes)(napi_writable | napi_configurable);
+        sym_status = napi_define_properties(env, prototype_0, 1, &sym_prop);
+      }
+    }
+    if (sym_status != napi_ok) return napi_mbt_registration_error(env, (int)sym_status, previous, "Defining Symbol.dispose");
+  }
   class_0_status = napi_mbt_save_constructor(env, class_0, 0);
   if (class_0_status != napi_ok) return napi_mbt_registration_error(env, class_0_status, previous, "Retaining class constructor");
   class_0_status = moonbit_napi_field_set(env, exports, "Counter", class_0);
@@ -348,6 +367,25 @@ NAPI_MBT_EXPORT napi_value napi_register_module_v1(napi_env env, napi_value expo
     property->attributes = (napi_property_attributes)(property->attributes & ~napi_static);
     class_1_status = napi_define_properties(env, target, 1, property);
     if (class_1_status != napi_ok) return napi_mbt_registration_error(env, class_1_status, previous, "Defining class member");
+  }
+  {
+    napi_value sym_global = NULL, sym_ctor = NULL, sym_dispose = NULL;
+    napi_valuetype sym_type = napi_undefined;
+    napi_status sym_status = napi_get_global(env, &sym_global);
+    if (sym_status == napi_ok) sym_status = napi_get_named_property(env, sym_global, "Symbol", &sym_ctor);
+    if (sym_status == napi_ok) sym_status = napi_typeof(env, sym_ctor, &sym_type);
+    if (sym_status == napi_ok && sym_type == napi_function) {
+      sym_status = napi_get_named_property(env, sym_ctor, "dispose", &sym_dispose);
+      if (sym_status == napi_ok) sym_status = napi_typeof(env, sym_dispose, &sym_type);
+      if (sym_status == napi_ok && sym_type == napi_symbol) {
+        napi_property_descriptor sym_prop = {0};
+        sym_prop.name = sym_dispose;
+        sym_prop.method = napi_mbt_dispose_callback_1;
+        sym_prop.attributes = (napi_property_attributes)(napi_writable | napi_configurable);
+        sym_status = napi_define_properties(env, prototype_1, 1, &sym_prop);
+      }
+    }
+    if (sym_status != napi_ok) return napi_mbt_registration_error(env, (int)sym_status, previous, "Defining Symbol.dispose");
   }
   class_1_status = napi_mbt_save_constructor(env, class_1, 1);
   if (class_1_status != napi_ok) return napi_mbt_registration_error(env, class_1_status, previous, "Retaining class constructor");

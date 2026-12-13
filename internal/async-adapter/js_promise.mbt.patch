@@ -38,7 +38,7 @@ fn[T] NapiJsPromise::wake(self : NapiJsPromise[T]) -> Unit {
   let waiters = self.waiters
   self.waiters = []
   for (_, task) in waiters { task.wake() catch { _ => () } }
-  if napi_async_has(self.env) && !napi_async_closing(self.env) { ignore(napi_async_schedule(self.env)) }
+  if napi_async_has(self.env) && !napi_async_closing(self.env) { ignore(napi_async_drive(self.env)) }
 }
 
 ///|

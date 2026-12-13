@@ -256,7 +256,7 @@ async fn main {
     resources["async/files/" + path] = Json(text)
   }
   let manifest : Json = {
-    "dependency": "moonbitlang/async", "version": "0.22.10", "patchVersion": 8,
+    "dependency": "moonbitlang/async", "version": "0.22.10", "patchVersion": 9,
     "license": "Apache-2.0", "checksum": "fnv1a64-utf8-lf", "files": files,
   }
   resources["async/manifest.json"] = Json(manifest.stringify(indent=2) + "\n")
