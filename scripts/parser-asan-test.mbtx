@@ -24,10 +24,17 @@ async fn main {
   copy_tree(root + "/generator", temp + "/generator")
   let windows = @env.get_env_var("OS") == Some("Windows_NT")
   let flags = if windows { "/utf-8 /Z7 /fsanitize=address" } else { "-g -fsanitize=address -fno-omit-frame-pointer" }
+  let link_entry = "link: { \"native\": { \"cc-flags\": \"\{flags}\", \"stub-cc-flags\": \"\{flags}\" } }"
   for pkg in ["internal/syntax", "generator"] {
     let path = temp + "/" + pkg + "/moon.pkg"
     let config = @fs.read_text(path)
-    @fs.write_text(path, config.replace_all(old="options(", new="options(link: { \"native\": { \"cc-flags\": \"\{flags}\", \"stub-cc-flags\": \"\{flags}\" } }, "))
+    let patched = if config.contains("options(") {
+      config.replace_all(old="options(", new="options(\{link_entry}, ")
+    } else {
+      config + "\noptions(\{link_entry})\n"
+    }
+    assert_true(patched.contains(link_entry), msg="Failed to inject ASan flags into " + pkg + "/moon.pkg")
+    @fs.write_text(path, patched)
   }
   let env = {
     "MOONBIT_NEW_NATIVE": "0", "MOONBIT_ALLOCATOR": "system",

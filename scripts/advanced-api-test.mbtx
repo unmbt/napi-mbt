@@ -33,7 +33,14 @@ async fn main {
   let asan = @env.args().contains("--asan")
   if asan {
     let flags = if @env.get_env_var("OS") == Some("Windows_NT") { "/fsanitize=address /Z7" } else { "-fsanitize=address -fno-omit-frame-pointer -g" }
-    @fs.write_text(dir + "/moon.pkg", @fs.read_text(dir + "/moon.pkg") + "\nlink(native(\"cc-flags\": \"" + flags + "\", \"stub-cc-flags\": \"" + flags + "\"))\n")
+    let link_entry = "link: { \"native\": { \"cc-flags\": \"" + flags + "\", \"stub-cc-flags\": \"" + flags + "\" } }"
+    let pkg = @fs.read_text(dir + "/moon.pkg")
+    let patched = if pkg.contains("options(") {
+      pkg.replace_all(old="options(", new="options(" + link_entry + ", ")
+    } else {
+      pkg + "\noptions(" + link_entry + ")\n"
+    }
+    @fs.write_text(dir + "/moon.pkg", patched)
   }
   checked(binary, ["build", dir, "--release"])
   let environment : Map[String, String] = Map([])
