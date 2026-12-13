@@ -35,3 +35,8 @@ generic exports and Node Readable-specific adapters remain outside this
 implementation. External/zero-copy memory, DataView and BigInt typed arrays,
 low-level JS handles, N-API 8/9/10 helpers and encoded typed TSFN are now part
 of the supported runtime surface.
+
+For the phased engineering plan and actionable task backlog covering zero-polling
+event-driven async redesign, hot-path conversion/build optimizations, `napi-rs`
+feature parity, and MoonBit-specific extensions, see the
+[Architecture Evolution, Performance Optimization, and Feature Plan](optimization-plan.md).

@@ -24,3 +24,6 @@ WASI、交叉编译、跨线程共享 MoonBit 闭包和 Node Readable 专用适�
 当前已提供 External/零拷贝内存、DataView/BigInt TypedArray、通用低层 JS API、
 N-API 8/9/10 扩展，以及编码型高层 typed TSFN；共享内存 TypedArray 仍明确拒绝，
 避免把不可安全复制的 backing store 带入拥有型值。
+
+具体性能优化、零轮询事件驱动异步重构、对标 `napi-rs` 功能补齐与 MoonBit 特色拓展的
+分阶段任务清单详见 [架构演进、性能优化与功能拓展计划](optimization-plan.md)。
