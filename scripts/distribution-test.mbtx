@@ -1,5 +1,12 @@
 ----
-import { "moonbitlang/core/async", "moonbitlang/core/async/fs", "moonbitlang/core/async/process", "moonbitlang/core/env", "moonbitlang/core/json" }
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "unmbt/moon-manifest@0.5.0" @manifest,
+}
 ----
 
 ///|
@@ -56,6 +63,11 @@ async fn main {
   rejected(binary, dir, target)
   @fs.write_text(dir + "/index.d.ts", declarations)
   let mod = @fs.read_text(dir + "/moon.mod")
+  @fs.write_text(
+    dir + "/moon.mod",
+    @manifest.parse(Mod, mod, path=dir + "/moon.mod").replace_string("version", "999.0.0"),
+  )
+  rejected(binary, dir, target)
   @fs.write_text(dir + "/moon.mod", mod + "\nversion = \"999.0.0\"\n")
   rejected(binary, dir, target)
   @fs.write_text(dir + "/moon.mod", mod)

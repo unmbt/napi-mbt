@@ -1,46 +1,32 @@
 ///|
-fn moon_mod_field(text : String, field : String) -> String? raise {
-  let tokens = package_tokens(text)
-  for i, token in tokens {
-    if !token.quoted &&
-      token.value == field &&
-      tokens.get(i + 1).map(t => t.value) == Some("=") {
-      return tokens.get(i + 2).map(t => t.value)
-    }
-  }
-  None
+fn parse_moon_mod(
+  text : String,
+  path~ : String = "moon.mod",
+) -> @manifest.Document {
+  @manifest.parse(Mod, text, path~)
 }
 
 ///|
-fn moon_mod_name(text : String) -> String? raise {
-  moon_mod_field(text, "name")
+fn moon_mod_version(text : String, path~ : String = "moon.mod") -> String? {
+  parse_moon_mod(text, path~).version()
 }
 
 ///|
-fn moon_mod_source(text : String) -> String? raise {
-  moon_mod_field(text, "source")
+fn moon_mod_name(text : String, path~ : String = "moon.mod") -> String? {
+  parse_moon_mod(text, path~).module_name()
 }
 
 ///|
-fn moon_work_members(text : String) -> Array[String] raise {
-  let tokens = package_tokens(text)
-  let members = []
-  for i, token in tokens {
-    if !token.quoted &&
-      token.value == "members" &&
-      tokens.get(i + 1).map(t => t.value) == Some("=") &&
-      tokens.get(i + 2).map(t => t.value) == Some("[") {
-      let mut j = i + 3
-      while j < tokens.length() && tokens[j].value != "]" {
-        if tokens[j].quoted {
-          members.push(tokens[j].value)
-        }
-        j += 1
-      }
-      break
-    }
-  }
-  members
+fn moon_mod_source(text : String, path~ : String = "moon.mod") -> String? {
+  parse_moon_mod(text, path~).string_field("source").map(entry => entry.value)
+}
+
+///|
+fn moon_work_members(
+  text : String,
+  path~ : String = "moon.work",
+) -> Array[String] {
+  @manifest.parse(Work, text, path~).members()
 }
 
 ///|
@@ -52,7 +38,7 @@ async fn find_workspace_module(
   while true {
     let work_file = join_path(cursor, "moon.work")
     if @fs.exists(work_file) {
-      for m in moon_work_members(read_text(work_file)) {
+      for m in moon_work_members(read_text(work_file), path=work_file) {
         let candidate = if m == "." {
           cursor
         } else if m.has_prefix("/") || (m.length() >= 2 && m[1] == ':') {
@@ -62,7 +48,7 @@ async fn find_workspace_module(
         }
         let mod_file = join_path(candidate, "moon.mod")
         if @fs.exists(mod_file) &&
-          moon_mod_name(read_text(mod_file)) == Some(target_name) &&
+          moon_mod_name(read_text(mod_file), path=mod_file) == Some(target_name) &&
           @fs.exists(join_path(candidate, "runtime/moon.pkg")) {
           return Some(@fs.realpath(candidate))
         }
@@ -98,7 +84,9 @@ async fn stage_package_runtime(
   let runtime_dir = if @fs.exists(join_path(mooncake_runtime, "moon.pkg")) {
     let moon_mod_path = join_path(mooncake_mod, "moon.mod")
     let resolved_version = if @fs.exists(moon_mod_path) {
-      moon_mod_field(read_text(moon_mod_path), "version").unwrap_or(VERSION)
+      moon_mod_version(read_text(moon_mod_path), path=moon_mod_path).unwrap_or(
+        VERSION,
+      )
     } else {
       VERSION
     }
@@ -139,7 +127,7 @@ async fn stage_package_runtime(
     }
     let work_path = join_path(staging, "moon.work")
     let members = if @fs.exists(work_path) {
-      moon_work_members(read_text(work_path))
+      moon_work_members(read_text(work_path), path=work_path)
     } else {
       ["."]
     }
@@ -508,9 +496,10 @@ async fn build(
     println(build_output)
   }
   timer.stage("compile-link")
-  let mod_text = read_text(join_path(workspace, "moon.mod"))
+  let workspace_mod_path = join_path(workspace, "moon.mod")
+  let mod_text = read_text(workspace_mod_path)
   let mod_source = parse_relative_dir(
-    moon_mod_source(mod_text).unwrap_or("."),
+    moon_mod_source(mod_text, path=workspace_mod_path).unwrap_or("."),
     "moon.mod source",
     allow_dist=false,
   )
@@ -529,7 +518,7 @@ async fn build(
     ) +
     pkg_rel
   let artifacts = if @fs.exists(join_path(workspace, "moon.work")) {
-    match moon_mod_name(mod_text) {
+    match moon_mod_name(mod_text, path=workspace_mod_path) {
       Some(mod_name) => {
         let workspace_artifacts = join_path(
             workspace,

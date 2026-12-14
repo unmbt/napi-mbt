@@ -120,16 +120,8 @@ async fn patch_async_dependency(
       "Async exports require moonbitlang/async@\{PINNED_ASYNC_VERSION}; run moon add moonbitlang/async@\{PINNED_ASYNC_VERSION} first",
     )
   }
-  let manifest = read_text(join_path(root, "moon.mod"))
-  let tokens = package_tokens(manifest)
-  let mut version : String? = None
-  for i, token in tokens {
-    if token.value == "version" &&
-      tokens.get(i + 1).map(t => t.value) == Some("=") {
-      version = tokens.get(i + 2).map(t => t.value)
-      break
-    }
-  }
+  let mod_path = join_path(root, "moon.mod")
+  let version = moon_mod_version(read_text(mod_path), path=mod_path)
   if version != Some(PINNED_ASYNC_VERSION) {
     fail(
       "Async adapter requires exactly moonbitlang/async \{PINNED_ASYNC_VERSION}; found " +

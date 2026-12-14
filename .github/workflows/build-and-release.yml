@@ -233,10 +233,7 @@ jobs:
           core-version: ${{ env.MOONBIT_VERSION }}
       - run: moon update
       - name: Verify module version
-        shell: bash
-        run: |
-          module_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' moon.mod | head -n 1)"
-          test "v${module_version}" = "${GITHUB_REF_NAME}"
+        run: moon run scripts/release-check.mbtx
       - name: Configure Mooncakes credentials
         env:
           MOONCAKES_CREDENTIALS: ${{ secrets.MOONCAKES_CREDENTIALS }}

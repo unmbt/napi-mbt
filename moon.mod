@@ -28,5 +28,6 @@ description = "Generate and build Node-API bindings for MoonBit."
 preferred_target = "native"
 
 import {
+  "unmbt/moon-manifest@0.5.0",
   "unmbt/native-toolchain@0.2.0",
 }

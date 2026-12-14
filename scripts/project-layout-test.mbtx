@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/async/process",
   "moonbitlang/core/env",
   "moonbitlang/core/json",
+  "unmbt/moon-manifest@0.5.0" @manifest,
 }
 ----
 
@@ -116,12 +117,37 @@ async fn main {
   )
 
   // 2. outDir: "dist" + sourceDir: "src" + --no-ci + --emit-glue + prepublish + TypeScript
-  let src_dist = temp + "/src-dist"
+  // Link a minimal local unmbt/napi-mbt module matching root/moon.mod so root
+  // `moon check` / `moon test` succeed before a newly bumped version is published.
+  let root_mod_path = root + "/moon.mod"
+  let root_mod = @manifest.parse(
+    Mod,
+    @fs.read_text(root_mod_path),
+    path=root_mod_path,
+  )
+  guard root_mod.diagnostics.is_empty() else {
+    fail("Invalid root moon.mod: " + root_mod.diagnostics[0].message)
+  }
+  guard root_mod.version() is Some(local_version) && !local_version.is_empty() else {
+    fail("Missing version in root moon.mod")
+  }
+  let src_dist_ws = temp + "/src-dist-ws"
+  let src_dist = src_dist_ws + "/src-dist"
+  let local_napi_mod = src_dist_ws + "/napi-mbt"
   ignore(
     checked(binary, [
       "init", src_dist, "--name", "layout-src-dist", "--out-dir", "dist", "--source-dir",
       "src", "--no-ci",
     ]),
+  )
+  @fs.mkdir(local_napi_mod, recursive=true)
+  @fs.write_text(
+    local_napi_mod + "/moon.mod",
+    "name = \"unmbt/napi-mbt\"\nversion = \"\{local_version}\"\npreferred_target = \"native\"\nsupported_targets = \"native\"\n",
+  )
+  @fs.write_text(
+    src_dist_ws + "/moon.work",
+    "members = [\n  \"./src-dist\",\n  \"./napi-mbt\",\n]\n",
   )
   assert_true(!@fs.exists(src_dist + "/.github"))
   assert_true(!@fs.exists(src_dist + "/bump.config.json"))

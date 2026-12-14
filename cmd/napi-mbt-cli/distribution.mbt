@@ -112,14 +112,12 @@ fn validate_artifact(bytes : Bytes, target : String) -> Unit raise {
 async fn validate_package_version(dir : String, version : String) -> Unit {
   let path = dir + "/moon.mod"
   if @fs.exists(path) {
-    let tokens = package_tokens(read_text(path))
-    for i, token in tokens {
-      if token.value == "version" &&
-        tokens.get(i + 1).map(t => t.value) == Some("=") {
-        if tokens.get(i + 2).map(t => t.value) != Some(version) {
-          fail("moon.mod and package.json versions differ")
-        }
-      }
+    let document = parse_moon_mod(read_text(path), path~)
+    if !document.diagnostics.is_empty() {
+      fail("Invalid moon.mod: " + document.diagnostics[0].message)
+    }
+    if document.version() is Some(mod_version) && mod_version != version {
+      fail("moon.mod and package.json versions differ")
     }
   }
 }

@@ -4,6 +4,7 @@ import {
   "moonbitlang/core/async/fs",
   "moonbitlang/core/env",
   "moonbitlang/core/json",
+  "unmbt/moon-manifest@0.5.0" @manifest,
 }
 ----
 
@@ -19,18 +20,11 @@ async fn main {
     fail("The root manifest must declare pnpm support")
   }
   assert_eq(engines.get("pnpm"), Some(Json(">=10")))
-  let mut module_version : String? = None
-  for line in @fs.read_text("moon.mod").split("\n") {
-    let line = line.trim()
-    if line.has_prefix("version = ") {
-      guard module_version is None else { fail("Duplicate version in moon.mod") }
-      guard @json.parse(line[10:].trim().to_owned()) is String(value) else {
-        fail("Invalid module version")
-      }
-      module_version = Some(value)
-    }
+  let mod_doc = @manifest.parse(Mod, @fs.read_text("moon.mod"), path="moon.mod")
+  guard mod_doc.diagnostics.is_empty() else {
+    fail("Invalid moon.mod: " + mod_doc.diagnostics[0].message)
   }
-  guard module_version is Some(release_version) else {
+  guard mod_doc.version() is Some(release_version) && !release_version.is_empty() else {
     fail("Missing Mooncakes release version")
   }
   if @env.get_env_var("GITHUB_REF_TYPE") == Some("tag") &&
